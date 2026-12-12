@@ -1,0 +1,33 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 16
+VisualStudioVersion = 16.0.28701.123
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Company.EplanProjectConverter.Core", "src\Company.EplanProjectConverter.Core\Company.EplanProjectConverter.Core.csproj", "{41224B78-97E4-44D8-84D3-6B9177CDC9C3}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Company.EplAddin.ProjectConverter", "src\Company.EplAddin.ProjectConverter\Company.EplAddin.ProjectConverter.csproj", "{00122208-561F-4DE4-A9B4-E7E45C4A229C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Company.EplanProjectConverter.Tests", "tests\Company.EplanProjectConverter.Tests\Company.EplanProjectConverter.Tests.csproj", "{99CFC572-DA88-41DD-970F-65478FB1E9EC}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{41224B78-97E4-44D8-84D3-6B9177CDC9C3}.Debug|x64.ActiveCfg = Debug|x64
+		{41224B78-97E4-44D8-84D3-6B9177CDC9C3}.Debug|x64.Build.0 = Debug|x64
+		{41224B78-97E4-44D8-84D3-6B9177CDC9C3}.Release|x64.ActiveCfg = Release|x64
+		{41224B78-97E4-44D8-84D3-6B9177CDC9C3}.Release|x64.Build.0 = Release|x64
+		{00122208-561F-4DE4-A9B4-E7E45C4A229C}.Debug|x64.ActiveCfg = Debug|x64
+		{00122208-561F-4DE4-A9B4-E7E45C4A229C}.Debug|x64.Build.0 = Debug|x64
+		{00122208-561F-4DE4-A9B4-E7E45C4A229C}.Release|x64.ActiveCfg = Release|x64
+		{00122208-561F-4DE4-A9B4-E7E45C4A229C}.Release|x64.Build.0 = Release|x64
+		{99CFC572-DA88-41DD-970F-65478FB1E9EC}.Debug|x64.ActiveCfg = Debug|x64
+		{99CFC572-DA88-41DD-970F-65478FB1E9EC}.Debug|x64.Build.0 = Debug|x64
+		{99CFC572-DA88-41DD-970F-65478FB1E9EC}.Release|x64.ActiveCfg = Release|x64
+		{99CFC572-DA88-41DD-970F-65478FB1E9EC}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

@@ -1,0 +1,236 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows.Forms;
+using Company.EplAddin.ProjectBackup;
+using Company.EplanProjectBackup.Core;
+using Company.EplanProjectConverter.Core;
+
+namespace Company.EplAddin.ProjectConverter
+{
+    internal sealed class ConversionService
+    {
+        private static ConversionService _active;
+        private readonly WorkerTicket _job;
+        private readonly ConversionRequest _request;
+        private readonly Action<string, string> _progress;
+        private readonly Action<ConversionResult> _completed;
+        private readonly Timer _timer = new Timer { Interval = 400 };
+        private readonly Stopwatch _watch = new Stopwatch();
+        private readonly ConversionResult _result = new ConversionResult();
+        private readonly string _root;
+        private readonly string _output;
+        private Process _process;
+        private int _lines;
+        private bool _cancelled;
+        private bool _started;
+
+        public static string HostVersion { get { return EplanProcessLauncher.HostVersion; } }
+        public static string[] InstalledVersions() { return EplanProcessLauncher.Installations().Keys.ToArray(); }
+        public static string CurrentProjectPath() { return EplanConversionApi.Current(); }
+        public static string ArchiveDescriptor(string path) { return ProjectFiles.ReadDescriptor(path); }
+
+        private ConversionService(ConversionRequest request, Action<string, string> progress, Action<ConversionResult> completed)
+        {
+            _request = request;
+            _progress = progress;
+            _completed = completed;
+            _job = new WorkerTicket
+            {
+                Id = Guid.NewGuid().ToString("N"), Phase = "target",
+                ProjectName = request.CurrentProject ? Path.GetFileNameWithoutExtension(request.SourcePath) :
+                    ProjectFiles.ProjectName(request.Descriptor),
+                PrepareTransfer = request.PrepareTransfer, TransferInput = request.TransferInput,
+                SourceVersion = request.SourceVersion, TargetVersion = request.TargetVersion
+            };
+            _root = EplanProcessLauncher.Folder(_job.Id);
+            _output = _job.ProjectName + (_job.PrepareTransfer ? "_Transfer_EPLAN" : "_EPLAN") + _job.TargetVersion + "_" +
+                SystemClock.Kernel().LocalNow.ToString("yyyyMMdd-HHmmss") + "_" + _job.Id.Substring(0, 8);
+            _timer.Tick += Tick;
+        }
+
+        public static void Start(ConversionRequest request, Action<string, string> progress, Action<ConversionResult> completed)
+        {
+            if (_active != null) throw new InvalidOperationException("Конвертация уже выполняется.");
+            ConversionCoordinator.Validate(request, HostVersion, InstalledVersions());
+            if (!File.Exists(request.SourcePath)) throw new InvalidOperationException("Исходный файл недоступен.");
+            var run = new ConversionService(request, progress, completed);
+            _active = run;
+            run._timer.Start();
+        }
+
+        public static void Cancel()
+        {
+            var run = _active;
+            if (run == null) return;
+            run._cancelled = true;
+            if (Directory.Exists(run._root))
+            {
+                try { File.WriteAllText(Path.Combine(run._root, "cancel"), "cancel"); }
+                catch (Exception ex) { ConverterLog.Info("cancel.failed", ex.Message); }
+            }
+        }
+
+        private void Prepare()
+        {
+            Directory.CreateDirectory(_request.Destination);
+            Directory.CreateDirectory(_root);
+            using (new FileStream(Path.Combine(_request.Destination, _job.Id + ".tmp"), FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 4096, FileOptions.DeleteOnClose)) { }
+            if (_request.CurrentProject)
+            {
+                _progress("Копирование текущего проекта", "Выполняется");
+                new EplanConversionApi(_job, new WorkerReply(), _progress).CopyCurrent(_request.SourcePath);
+                _job.PreparedCopy = true;
+                _progress("Копирование текущего проекта", "Выполнено");
+            }
+            else
+            {
+                _progress("Копирование архива", "Выполняется");
+                File.Copy(_request.SourcePath, Path.Combine(_root, "input.zw1"), false);
+                string descriptor = ProjectFiles.ReadDescriptor(Path.Combine(_root, "input.zw1"));
+                if (descriptor != _request.Descriptor)
+                    throw new InvalidOperationException("Описание архива изменилось. Выберите его повторно.");
+                _progress("Копирование архива", "Выполнено");
+            }
+            _started = true;
+        }
+
+        private void Tick(object sender, EventArgs args)
+        {
+            // EPLAN pumps UI messages inside backup. Stop the timer before any API call.
+            _timer.Stop();
+            try
+            {
+                if (_process == null && _cancelled) throw new OperationCanceledException();
+                if (!_started && EplanBusyDetector.IsBusy())
+                {
+                    _timer.Start();
+                    return;
+                }
+                if (!_started) Prepare();
+                string version = _job.TargetVersion;
+                WorkerReply reply;
+                if (_process == null)
+                {
+                    _progress("Запуск EPLAN " + version, "Проверьте окно выбора лицензии");
+                    _process = EplanProcessLauncher.Launch(_job, version);
+                    _watch.Restart();
+                }
+                ReadProgress();
+                if (!_process.HasExited)
+                {
+                    if (_watch.Elapsed > TimeSpan.FromHours(2))
+                        throw new TimeoutException("EPLAN не ответил за два часа. Временные файлы сохранены до закрытия процесса.");
+                    _timer.Start();
+                    return;
+                }
+                int exitCode = _process.ExitCode;
+                _process.Dispose();
+                _process = null;
+                if (_cancelled) throw new OperationCanceledException();
+                string path = Path.Combine(_root, _job.Phase + ".json");
+                if (!File.Exists(path))
+                    throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина и лицензию.");
+                reply = EplanProcessLauncher.Read<WorkerReply>(path);
+                if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
+                    throw new InvalidOperationException("Исполнитель EPLAN завершился с кодом " + exitCode);
+                if (reply == null || reply.Id != _job.Id || reply.Version != version || reply.Phase != _job.Phase)
+                    throw new InvalidOperationException("Ответ не соответствует заданию или версии EPLAN.");
+                if (reply.Differences != null) _result.Differences.AddRange(reply.Differences);
+                if (!string.IsNullOrEmpty(reply.Error)) throw new InvalidOperationException(reply.Error);
+                Publish(reply);
+            }
+            catch (Exception error)
+            {
+                _result.Status = _cancelled ? "Отменено" : "Заблокировано";
+                _result.Message = _cancelled ? "Архив не создан." : error.Message;
+            }
+            Finish();
+        }
+
+        private void ReadProgress()
+        {
+            string file = Path.Combine(_root, "progress.txt");
+            if (!File.Exists(file)) return;
+            try
+            {
+                string text;
+                using (var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var reader = new StreamReader(stream)) text = reader.ReadToEnd();
+                var rows = text.Split('\n');
+                while (_lines < rows.Length - 1)
+                {
+                    var parts = rows[_lines++].TrimEnd('\r').Split('\t');
+                    if (parts.Length == 2) _progress(parts[0], parts[1]);
+                }
+            }
+            catch (IOException) { } // retry after the worker finishes appending
+        }
+
+        private void Publish(WorkerReply reply)
+        {
+            if (!reply.UpgradeVerified || !reply.RestoreVerified || reply.Differences == null || _result.Differences.Count > 0)
+                throw new InvalidOperationException("Обнаружены расхождения или непроверенные данные. Архив не выдан.");
+            string archive = Path.Combine(_root, "result.zw1");
+            if (reply.ArchiveHash != ConversionCoordinator.Hash(archive))
+                throw new InvalidOperationException("Архив изменился после проверки.");
+            var verified = new Verification();
+            verified.RecordUpgrade(_result.Differences);
+            verified.RecordRestore(_result.Differences);
+            string output = Path.Combine(_request.Destination, _output + ".zw1");
+            if (_cancelled) throw new OperationCanceledException();
+            verified.Publish(archive, output, reply.ArchiveHash);
+            _result.ArchivePath = output;
+            _result.Success = true;
+            _result.Status = _job.PrepareTransfer ? "Готово к передаче" :
+                _job.TransferInput ? "Импортировано. Требуется сверка" : "Проверено";
+            _result.Message = (_job.PrepareTransfer ? "Передайте этот .zw1 на другой компьютер. Выберите его в плагине целевой версии." :
+                _job.TransferInput ? "Архив EPLAN " + _job.TargetVersion + " восстановлен. Страницы, обозначения функций и число соединений сверены. Возможны потери при обмене EPJ. Проверьте схемы и 3D." :
+                "Архив восстановлен в EPLAN " + _job.TargetVersion + ". Данные после восстановления совпадают с обновлённой копией.") +
+                " SHA-256 " + reply.ArchiveHash;
+        }
+
+        private void Finish()
+        {
+            _timer.Dispose();
+            try
+            {
+                string directory = _result.Success ? _request.Destination : Path.Combine(ConverterLog.DataDirectory, "reports");
+                Directory.CreateDirectory(directory);
+                string path = Path.Combine(directory, _output + ".html");
+                using (var stream = File.Open(path, FileMode.CreateNew, FileAccess.Write))
+                using (var writer = new StreamWriter(stream, Encoding.UTF8))
+                    writer.Write(ConversionReport.Html(_request, _result));
+                _result.ReportPath = path;
+            }
+            catch (Exception error) { _result.Message += " Отчёт не записан. " + error.Message; }
+            try
+            {
+                if (_process != null && !_process.HasExited) Cancel();
+                else if (Directory.Exists(_root)) DeleteJobDirectory(_root);
+            }
+            catch (Exception error) { _result.Message += " Не удалось очистить рабочую папку. " + error.Message; }
+            finally
+            {
+                if (_process != null) _process.Dispose();
+                _active = null;
+            }
+            ConverterLog.Info("conversion.completed", "id=" + _job.Id + "; result=" + _result.Status);
+            _completed(_result);
+        }
+
+        private void DeleteJobDirectory(string path)
+        {
+            if (!(Path.GetFullPath(path) + "\\").StartsWith(_root + "\\", StringComparison.OrdinalIgnoreCase) ||
+                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Небезопасный путь временного каталога.");
+            foreach (string directory in Directory.GetDirectories(path)) DeleteJobDirectory(directory);
+            foreach (string file in Directory.GetFiles(path)) File.Delete(file);
+            Directory.Delete(path, false);
+        }
+    }
+}

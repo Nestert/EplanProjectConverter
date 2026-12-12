@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Settings format="2">
+  <CAT name="INSTALL">
+    <MOD name="AF">
+      <Setting name="ApplicationModifier" type="string" info="Unique identifier of this add-on">
+        <Val>CompanyEplanProjectConverter</Val>
+      </Setting>
+      <Setting name="ProductName" type="string" info="Display name">
+        <Val>Company EPLAN Project Converter</Val>
+      </Setting>
+    </MOD>
+  </CAT>
+  <CAT name="STATION">
+    <MOD name="SYSTEM">
+      <LEV1 name="CompanyEplanProjectConverter">
+        <Setting name="XMLPath" type="string" info="Path patched by EPLAN add-on registration">
+          <Val>.\CFG</Val>
+        </Setting>
+        <Setting name="Version" type="string" info="Add-on version">
+          <Val>1.1.0</Val>
+        </Setting>
+        <LEV2 name="MainVersion">
+          <LEV3 name="Basic">
+            <Setting name="Licences" type="string" info="EPLAN Electric P8 base product">
+              <Val>700</Val>
+            </Setting>
+            <Setting name="Versions" type="string" info="Supported EPLAN family">
+              <Val>@EPLAN_VERSION@.*</Val>
+            </Setting>
+          </LEV3>
+        </LEV2>
+      </LEV1>
+    </MOD>
+    <MOD name="AF">
+      <LEV1 name="ApiModules">
+        <Setting name="CompanyEplanProjectConverter" type="string" info="Project Converter API add-in">
+          <Val>Company.EplAddin.ProjectConverter</Val>
+        </Setting>
+      </LEV1>
+    </MOD>
+  </CAT>
+</Settings>

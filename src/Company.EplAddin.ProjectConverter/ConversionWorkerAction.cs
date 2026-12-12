@@ -1,0 +1,72 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using Company.EplanProjectConverter.Core;
+using Eplan.EplApi.ApplicationFramework;
+
+namespace Company.EplAddin.ProjectConverter
+{
+    public sealed class ConversionWorkerAction : IEplAction
+    {
+        public const string Name = "CompanyProjectConverterWorker";
+
+        public bool OnRegister(ref string name, ref int ordinal)
+        {
+            name = Name;
+            ordinal = 51;
+            return true;
+        }
+
+        public void GetActionProperties(ref ActionProperties properties)
+        {
+            properties = new ActionProperties();
+        }
+
+        public bool Execute(ActionCallingContext context)
+        {
+            try
+            {
+                string id = string.Empty;
+                context.GetParameter("JobId", ref id);
+                string root = EplanProcessLauncher.Folder(id);
+                var ticket = EplanProcessLauncher.Read<WorkerTicket>(Path.Combine(root, "job.json"));
+                if (ticket == null || id != ticket.Id || ticket.Phase != "target") return false;
+                string reply = Path.Combine(root, ticket.Phase + ".json");
+                using (File.Open(reply + ".started", FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+                var result = Run(ticket, delegate(string stage, string status)
+                {
+                    File.AppendAllText(Path.Combine(root, "progress.txt"), stage + "\t" + status + "\r\n");
+                });
+                EplanProcessLauncher.Write(reply, result);
+                return string.IsNullOrEmpty(result.Error);
+            }
+            catch (Exception ex)
+            {
+                ConverterLog.Info("worker.failed", ex.GetType().Name + " " + ex.Message);
+                return false;
+            }
+        }
+
+        internal static WorkerReply Run(WorkerTicket ticket, Action<string, string> progress)
+        {
+            var reply = new WorkerReply { Id = ticket.Id, Version = ConversionService.HostVersion, Phase = ticket.Phase,
+                Differences = new List<string>() };
+            try
+            {
+                if (!ConversionCoordinator.ValidRoute(ticket.SourceVersion, ticket.TargetVersion,
+                    ticket.PrepareTransfer, ticket.TransferInput, ticket.PreparedCopy) ||
+                    ticket.TargetVersion != reply.Version ||
+                    !ProjectFiles.ValidName(ticket.ProjectName))
+                    throw new InvalidOperationException("Неверная версия исполнителя или имя проекта.");
+                var operations = new EplanConversionApi(ticket, reply, progress);
+                operations.ConvertAndVerify();
+            }
+            catch (Exception error)
+            {
+                reply.Error = error.GetType().Name + " — " + error.Message;
+                ConverterLog.Info("worker.error", reply.Error);
+            }
+            return reply;
+        }
+    }
+}

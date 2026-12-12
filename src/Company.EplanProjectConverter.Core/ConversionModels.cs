@@ -1,0 +1,57 @@
+using System.Collections.Generic;
+
+namespace Company.EplanProjectConverter.Core
+{
+    public sealed class ConversionRequest
+    {
+        public string Descriptor { get; set; }
+        public bool CurrentProject { get; set; }
+        public string SourcePath { get; set; }
+        public bool PrepareTransfer { get; set; }
+        public bool TransferInput { get; set; }
+        public string SourceVersion { get; set; }
+        public string TargetVersion { get; set; }
+        public string Destination { get; set; }
+    }
+
+    public sealed class ConversionResult
+    {
+        public ConversionResult()
+        {
+            Differences = new List<string>();
+        }
+
+        public bool Success { get; set; }
+        public string Status { get; set; }
+        public string Message { get; set; }
+        public string ArchivePath { get; set; }
+        public string ReportPath { get; set; }
+        public List<string> Differences { get; set; }
+    }
+
+    // Only data, never project handles, cross the process boundary.
+    public sealed class WorkerTicket
+    {
+        public string SourcePages { get; set; }
+        public bool PreparedCopy { get; set; }
+        public string Id { get; set; }
+        public string Phase { get; set; }
+        public bool PrepareTransfer { get; set; }
+        public bool TransferInput { get; set; }
+        public string SourceVersion { get; set; }
+        public string TargetVersion { get; set; }
+        public string ProjectName { get; set; }
+    }
+
+    public sealed class WorkerReply
+    {
+        public string Id { get; set; }
+        public string Phase { get; set; }
+        public string Version { get; set; }
+        public string Error { get; set; }
+        public bool UpgradeVerified { get; set; }
+        public bool RestoreVerified { get; set; }
+        public string ArchiveHash { get; set; }
+        public List<string> Differences { get; set; }
+    }
+}
