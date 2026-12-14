@@ -673,6 +673,70 @@ namespace Company.EplanProjectConverter.Tests
                 NativeModelIndex.Difference("Цепи", expected, new[] { "a" }), "Repeated missing values");
         }
 
+        private static NativeConnection TestLink(int id, int start, int pin, int end, int otherPin, int via)
+        {
+            var index = new byte[64];
+            index[0] = 0xfe;
+            index[1] = 0x53;
+            index[13] = 3;
+            index[14] = 195;
+            index[36] = 1;
+            var data = new byte[968];
+            data[3] = (byte)id;
+            data[5] = 18;
+            data[963] = 10;
+            data[361] = data[362] = 255;
+            using (var writer = new BinaryWriter(new MemoryStream(data)))
+            {
+                writer.BaseStream.Position = 363;
+                writer.Write((ushort)60001);
+                writer.Write((ushort)18);
+                writer.Write(id);
+                for (int i = 0; i < 2; i++)
+                {
+                    int node = i == 0 ? start : end;
+                    int point = i == 0 ? pin : otherPin;
+                    data[34 + i * 8] = 17;
+                    data[38 + i * 8] = (byte)node;
+                    data[40 + i * 8] = (byte)point;
+                    writer.Write((ushort)(60203 + i * 3));
+                    writer.Write((ushort)17);
+                    writer.Write(node);
+                    writer.Write((ushort)(60204 + i * 3));
+                    writer.Write((ushort)point);
+                }
+            }
+            var reader = new NativeRecordReader(new byte[1], new byte[1]);
+            var link = NativeConnection.Decode(reader.Read("Connection", index, data).Single());
+            if (via != 0) link.Fields.SetAttributeValue("A4080", "17/" + via);
+            return link;
+        }
+
+        public static void ConnectionChanges()
+        {
+            var old = TestLink(1, 10, 2, 20, 4, 30);
+            var first = TestLink(2, 30, 0, 20, 4, 0);
+            var second = TestLink(3, 30, 1, 10, 2, 0);
+            var direct = TestLink(4, 10, 2, 20, 4, 0);
+            var wrongPin = TestLink(5, 30, 1, 10, 3, 0);
+            var changed = NativeModelIndex.ConnectionChanges(new[] { old }, new[] { first, second });
+            Assert.True(changed.Any(s => s.Contains("разделено") && s.Contains("18/2") && s.Contains("18/3")), "Proven split");
+            Assert.True(changed.Any(s => s.Contains("Добавлено") && s.Contains("17/30")), "Show target endpoints");
+            Assert.True(NativeModelIndex.ConnectionChanges(new[] { old }, new[] { direct })
+                .Any(s => s.Contains("проход") && s.Contains("18/4")), "Lost through reference");
+            Assert.True(!NativeModelIndex.ConnectionChanges(new[] { old }, new[] { first, wrongPin })
+                .Any(s => s.Contains("разделено")), "Different original point");
+            Assert.True(!NativeModelIndex.ConnectionChanges(new[] { old }, new[] { first, first, second })
+                .Any(s => s.Contains("разделено")), "Ambiguous path");
+            Assert.True(!NativeModelIndex.ConnectionChanges(new[] { old, old }, new[] { old, old }).Any(), "Multiset equal");
+            Assert.Equal(1, NativeModelIndex.ConnectionChanges(new[] { old }, new[] { old, old }).Count(), "Added only");
+            Assert.Equal(24, NativeModelIndex.ConnectionChanges(Enumerable.Repeat(old, 13), Enumerable.Repeat(first, 14))
+                .Count(), "Limit both sides independently");
+            var sameViaPin = TestLink(6, 30, 0, 10, 2, 0);
+            Assert.True(!NativeModelIndex.ConnectionChanges(new[] { old }, new[] { first, sameViaPin })
+                .Any(s => s.Contains("разделено")), "A branch on one pin is not a split");
+        }
+
         public static void Connections()
         {
             var index = new byte[64];

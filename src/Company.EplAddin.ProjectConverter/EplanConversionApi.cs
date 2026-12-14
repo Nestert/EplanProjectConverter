@@ -28,7 +28,7 @@ namespace Company.EplAddin.ProjectConverter
             CheckLicense();
         }
 
-        private static void CheckLicense()
+        internal static void CheckLicense()
         {
             var status = LicenseGate.Detect();
             if (!status.IsAvailable) throw new InvalidOperationException(status.DisplayName);
@@ -117,22 +117,12 @@ namespace Company.EplAddin.ProjectConverter
             }
         }
 
-        private void VerifyInput(string input)
-        {
-            if (_job.InputHash != ConversionCoordinator.Hash(input))
-                throw new IOException("Входной архив изменился.");
-            var xml = ProjectFiles.ReadDescriptor(input);
-            if (ProjectFiles.ArchiveFamily(xml) != "2026" || ProjectFiles.ProjectName(xml) != _job.ProjectName ||
-                ProjectFiles.TransferHash(xml) != null)
-                throw new InvalidOperationException("Ожидалась обычная резервная копия EPLAN 2026.");
-        }
-
         internal void ExportDirect()
         {
             string input = Work("input.zw1");
             Stage("Чтение обычного архива в EPLAN 2026", delegate
             {
-                VerifyInput(input);
+                ProjectFiles.VerifyOrdinaryBackup(input, _job);
                 if (Directory.Exists(Work("source"))) throw new IOException("Рабочая папка уже существует.");
                 Directory.CreateDirectory(Work("source"));
                 RestoreTo(input, Source);
@@ -228,30 +218,26 @@ namespace Company.EplAddin.ProjectConverter
             }
         }
 
-        private void UpgradeCopy()
+        private void UpgradeCopy(OfflinePreparation prepared)
         {
             if (!_job.PreparedCopy)
             {
                 var input = Work("input.zw1");
                 if (_job.Phase == "offline" || _job.Phase == "import")
                 {
-                    if (_job.Phase == "import") VerifyInput(input);
+                    if (_job.Phase == "import") ProjectFiles.VerifyOrdinaryBackup(input, _job);
                     if (Directory.Exists(Work("original")) && Directory.EnumerateFileSystemEntries(Work("original")).Any())
                         throw new IOException("Рабочая папка уже существует.");
                     Directory.CreateDirectory(Work("original"));
                     if (_job.Phase == "offline")
                     {
                         var folder = Work("exchange");
-                        using (File.Open(input, FileMode.Open, FileAccess.Read, FileShare.Read))
-                        {
-                            VerifyInput(input);
-                            var backup = NativeBackup.ReadRecords(input);
-                            _offlineIndex = NativeModelIndex.FromSource(backup);
-                            _reply.MissingViewSources = _offlineIndex.MissingViewSourceCount;
-                            if (_reply.MissingViewSources > 0)
-                                _progress("Исходные ссылки вида без соединения", _reply.MissingViewSources.ToString());
-                            NativePxfWriter.Create(backup, folder);
-                        }
+                        if (prepared == null)
+                            prepared = OfflinePreparation.Build(_job, _folder, System.Threading.CancellationToken.None, null);
+                        _offlineIndex = prepared.Claim(_job, _folder);
+                        _reply.MissingViewSources = _offlineIndex.MissingViewSourceCount;
+                        if (_reply.MissingViewSources > 0)
+                            _progress("Исходные ссылки вида без соединения", _reply.MissingViewSources.ToString());
                         Stage("Импорт в EPLAN 2023", delegate { ImportExchange(folder); });
                     }
                     else ImportPackage(Work("transfer.zip"), _job.PayloadHash);
@@ -293,13 +279,13 @@ namespace Company.EplAddin.ProjectConverter
             }
         }
 
-        internal void ConvertAndVerify()
+        internal void ConvertAndVerify(OfflinePreparation prepared)
         {
             string project = Source;
             Stage(_job.Phase == "offline" ? "Автономное преобразование 2026 → 2023" :
                 _job.PrepareTransfer ? "Подготовка архива для передачи" :
                 (_job.TransferInput || _job.Phase == "import") ? "Импорт EPJ в EPLAN " + _job.TargetVersion :
-                "Обновление копии в EPLAN " + _job.TargetVersion, UpgradeCopy);
+                "Обновление копии в EPLAN " + _job.TargetVersion, delegate { UpgradeCopy(prepared); });
             ProjectSnapshot reference = null;
             Stage("Проверка проекта", delegate
             {

@@ -47,17 +47,17 @@ namespace Company.EplAddin.ProjectConverter
             }
         }
 
-        internal static WorkerReply Run(WorkerTicket ticket, Action<string, string> progress)
+        internal static WorkerReply Run(WorkerTicket ticket, Action<string, string> progress, OfflinePreparation prepared = null)
         {
             var reply = new WorkerReply { Id = ticket.Id, Version = ConversionService.HostVersion, Phase = ticket.Phase,
                 Differences = new List<string>() };
             try
             {
-                if (!ticket.ValidFor(reply.Version))
+                if (!ticket.ValidFor(reply.Version) || (prepared != null && ticket.Phase != "offline"))
                     throw new InvalidOperationException("Неверная версия исполнителя или имя проекта.");
                 var operations = new EplanConversionApi(ticket, reply, progress);
                 if (ticket.Phase == "export") operations.ExportDirect();
-                else operations.ConvertAndVerify();
+                else operations.ConvertAndVerify(prepared);
             }
             catch (Exception error)
             {

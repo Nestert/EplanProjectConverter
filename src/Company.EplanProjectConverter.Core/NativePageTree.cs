@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -20,14 +21,19 @@ namespace Company.EplanProjectConverter.Core
         private readonly HashSet<string> _written = new HashSet<string>();
         private readonly HashSet<string> _writing = new HashSet<string>();
         private readonly HashSet<string> _files;
+        private readonly CancellationToken _token;
+        private readonly Action<string> _pageProgress;
 
         internal static int Id(NativeObject item)
         {
             return int.Parse(item.Key.Substring(item.Key.IndexOf('/') + 1), System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        internal NativePageTree(NativeBackup backup, bool forms = false, HashSet<string> files = null)
+        internal NativePageTree(NativeBackup backup, bool forms = false, HashSet<string> files = null,
+            CancellationToken token = default(CancellationToken), Action<string> pageProgress = null)
         {
+            _token = token;
+            _pageProgress = pageProgress;
             _backup = backup;
             _files = files ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _roots = forms ? backup.Forms : backup.Pages;
@@ -64,8 +70,11 @@ namespace Company.EplanProjectConverter.Core
 
         private IEnumerable<XElement> Read(XmlWriter writer)
         {
+            int number = 0;
             foreach (var page in _roots)
             {
+                _token.ThrowIfCancellationRequested();
+                if (_pageProgress != null) _pageProgress("Страница " + (++number) + " из " + _roots.Length);
                 var root = new XElement(page);
                 if (writer != null) NativePxfWriter.Open(writer, root);
                 Append(root, (string)root.Attribute("A1"), 0, writer);
@@ -82,6 +91,7 @@ namespace Company.EplanProjectConverter.Core
             if (depth > 128) throw new InvalidDataException("Слишком много уровней размещения.");
             foreach (var obj in _children[(string)parent.Attribute("A1")])
             {
+                _token.ThrowIfCancellationRequested();
                 if (!_pending.Remove(obj.Key) || obj.Owner != owner)
                     throw new InvalidDataException("Неоднозначная привязка объекта " + obj.Key);
                 var item = NativeObjectPxf.Encode(obj);

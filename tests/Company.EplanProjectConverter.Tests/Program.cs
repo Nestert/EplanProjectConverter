@@ -70,12 +70,14 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Native model multiplicity", NativeRecordTests.ModelIndex);
             tests.Run("View part preserves existing and unresolved connection references", NativeRecordTests.ViewSource);
             tests.Run("Native connection endpoints", NativeRecordTests.Connections);
+            tests.Run("Explain feedthrough changes without accepting split or ambiguous paths", NativeRecordTests.ConnectionChanges);
             tests.Run("Instance 2717 reference arrays and repeated scalar fields", NativeRecordTests.ReferenceArray2717);
             tests.Run("Nested dimension text and units", NativeRecordTests.DimensionText);
             tests.Run("Long article references and table identity", NativeRecordTests.LongReference);
             tests.Run("Native object records and compressed continuations", NativeRecordTests.Run);
             tests.Run("Ordinary 2026 backup from 2023", Direct);
             tests.Run("Offline job runs in 2023 alone", Offline);
+            tests.Run("Offline preparation rejects wrong phases, tampering and cancellation", Preparation);
             tests.Run("Offline conversion never scans other platforms in 2023", OfflineDiscovery);
             tests.Run("Shared folder round trip and integrity", Exchange);
             tests.Run("Prepared transfer between two computers", Transfer);
@@ -203,6 +205,34 @@ namespace Company.EplanProjectConverter.Tests
             job.PreparedCopy = false;
             job.InputHash = null;
             Assert.True(!job.ValidFor("2023"), "Needs input digest");
+        }
+
+        private static void Preparation()
+        {
+            string root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                var job = new WorkerTicket { Phase = "offline", ProjectName = "Probe", SourceVersion = "2026",
+                    TargetVersion = "2023", Id = Path.GetFileName(root), InputHash = new string('0', 64) };
+                var input = Path.Combine(root, "input.zw1");
+                File.WriteAllText(input, "changed");
+                var cancelled = new System.Threading.CancellationToken(true);
+                bool stopped = false;
+                try { OfflinePreparation.Build(job, root, cancelled, null); }
+                catch (OperationCanceledException) { stopped = true; }
+                Assert.True(stopped, "Stop before reading the archive");
+                bool hashFailed = false;
+                try { OfflinePreparation.Build(job, root, System.Threading.CancellationToken.None, null); }
+                catch (IOException ex) { hashFailed = ex.Message.Contains("изменился"); }
+                Assert.True(hashFailed, "Reject tampered input before parsing");
+                job.Phase = "import";
+                job.PayloadHash = job.InputHash;
+                bool rejected = false;
+                try { OfflinePreparation.Build(job, root, System.Threading.CancellationToken.None, null); }
+                catch (InvalidOperationException) { rejected = true; }
+                Assert.True(rejected && !Directory.Exists(Path.Combine(root, "exchange")), "No EPJ from import ticket");
+            }
+            finally { Directory.Delete(root, true); }
         }
 
         private static void Direct()

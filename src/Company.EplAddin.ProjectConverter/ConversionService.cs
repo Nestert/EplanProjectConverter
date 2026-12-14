@@ -28,6 +28,10 @@ namespace Company.EplAddin.ProjectConverter
         private int _lines;
         private volatile bool _cancelled;
         private Task<string> _remote;
+        private Task<OfflinePreparation> _preparation;
+        private readonly System.Threading.CancellationTokenSource _stop = new System.Threading.CancellationTokenSource();
+        private volatile string _status;
+        private string _shownStatus;
         private bool _started;
         private bool _workerPending;
 
@@ -74,6 +78,7 @@ namespace Company.EplAddin.ProjectConverter
             var run = _active;
             if (run == null) return;
             run._cancelled = true;
+            run._stop.Cancel();
             if (Directory.Exists(run._root))
             {
                 try { File.WriteAllText(Path.Combine(run._root, "cancel"), "cancel"); }
@@ -108,12 +113,38 @@ namespace Company.EplAddin.ProjectConverter
             _started = true;
         }
 
+        private void StartPreparation()
+        {
+            EplanConversionApi.CheckLicense();
+            if (!_job.ValidFor(HostVersion) || DirectHelper.NeedsReview(_root))
+                throw new InvalidOperationException("Невозможно начать автономную подготовку.");
+            _progress("Подготовка EPJ", "Выполняется");
+            _workerPending = true;
+            var token = _stop.Token;
+            _preparation = Task.Run(() => OfflinePreparation.Build(_job, _root, token, s => _status = s), token);
+        }
+
         private void Tick(object sender, EventArgs args)
         {
             // EPLAN pumps UI messages inside backup. Stop the timer before any API call.
             _timer.Stop();
             try
             {
+                // Only this UI timer touches EPLAN or controls. Never remove the
+                // job directory while the background writer may still be using it.
+                OfflinePreparation prepared = null;
+                if (_preparation != null)
+                {
+                    string status = _status;
+                    if (!_cancelled && status != null && status != _shownStatus)
+                    {
+                        _shownStatus = status;
+                        _progress("Подготовка EPJ", status);
+                    }
+                    if (!_preparation.IsCompleted) { _timer.Start(); return; }
+                    if (_preparation.IsCanceled || (_cancelled && !_preparation.IsFaulted)) _workerPending = false;
+                    prepared = _preparation.GetAwaiter().GetResult();
+                }
                 if (_process == null && _remote == null && _cancelled) throw new OperationCanceledException();
                 bool importHere = (_job.Phase == "import" || _job.Phase == "offline") && HostVersion == _job.TargetVersion;
                 if ((!_started || importHere) && EplanBusyDetector.IsBusy())
@@ -122,6 +153,12 @@ namespace Company.EplAddin.ProjectConverter
                     return;
                 }
                 if (!_started) Prepare();
+                if (importHere && _job.Phase == "offline" && _preparation == null)
+                {
+                    StartPreparation();
+                    _timer.Start();
+                    return;
+                }
                 if (_job.Phase == "export" && !string.IsNullOrWhiteSpace(_request.HelperFolder))
                 {
                     if (_remote == null)
@@ -139,7 +176,8 @@ namespace Company.EplAddin.ProjectConverter
                 {
                     // Both paths import an EPJ. The older platform never opens the 2026 database.
                     _workerPending = true;
-                    var local = ConversionWorkerAction.Run(_job, _progress);
+                    if (prepared != null) _progress("Подготовка EPJ", "Выполнено");
+                    var local = ConversionWorkerAction.Run(_job, _progress, prepared);
                     AcceptReply(local, version);
                     _workerPending = false;
                 }
@@ -178,7 +216,7 @@ namespace Company.EplAddin.ProjectConverter
             if (!File.Exists(path))
             {
                 if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
-                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.5 и лицензию.");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.6 и лицензию.");
             }
             var reply = EplanProcessLauncher.Read<WorkerReply>(path);
             if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
@@ -290,6 +328,7 @@ namespace Company.EplAddin.ProjectConverter
             finally
             {
                 if (_process != null) _process.Dispose();
+                _stop.Dispose();
                 _active = null;
             }
             ConverterLog.Info("conversion.completed", "id=" + _job.Id + "; result=" + _result.Status);

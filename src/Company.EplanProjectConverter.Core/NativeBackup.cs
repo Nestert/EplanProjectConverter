@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Xml.Linq;
 
 namespace Company.EplanProjectConverter.Core
@@ -61,9 +62,14 @@ namespace Company.EplanProjectConverter.Core
 
         public static NativeBackup ReadRecords(string archive)
         {
+            return ReadRecords(archive, CancellationToken.None);
+        }
+
+        internal static NativeBackup ReadRecords(string archive, CancellationToken token)
+        {
             if (!ConversionCoordinator.IsAbsolute(archive)) throw new InvalidDataException("Нужна локальная копия.");
             using (File.Open(archive, FileMode.Open, FileAccess.Read, FileShare.Read))
-                return Decode(NativeArchive.Open(archive));
+                return Decode(NativeArchive.Open(archive), token);
         }
 
         // A renamed project can retain its original database basename in the archived link.
@@ -80,8 +86,9 @@ namespace Company.EplanProjectConverter.Core
             return name;
         }
 
-        internal static NativeBackup Decode(NativeArchive data)
+        internal static NativeBackup Decode(NativeArchive data, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             var descriptor = new UTF8Encoding(false, true).GetString(
                 data.Read(data.Names.Contains("A_BAKINFO.XML", StringComparer.OrdinalIgnoreCase) ?
                     "A_BAKINFO.XML" : "_BAKINFO.XML", 65536));
@@ -147,12 +154,13 @@ namespace Company.EplanProjectConverter.Core
             var geometry = new List<NativeObject>();
             foreach (var block in records("Block"))
             {
+                token.ThrowIfCancellationRequested();
                 if (block.Kind == 5) blocks.Add(block);
                 else if (block.Kind == 161 || block.Kind == 229) geometry.Add(NativeObject.Decode(block));
                 else throw new InvalidDataException("Неизвестный тип блока " + block.Kind);
             }
             result.Blocks = blocks.ToArray();
-            result.LinkGeometry(geometry);
+            result.LinkGeometry(geometry, token);
             if (result.Connections.Length != 0)
             {
                 var objects = new HashSet<string>(StringComparer.Ordinal);
@@ -195,11 +203,12 @@ namespace Company.EplanProjectConverter.Core
             }
         }
 
-        private void LinkGeometry(List<NativeObject> geometry)
+        private void LinkGeometry(List<NativeObject> geometry, CancellationToken token)
         {
             var links = geometry.ToDictionary(item => item.Key, item => new HashSet<string>());
             foreach (var source in Functions.Concat(Instances).Concat(geometry).Concat(Blocks.Select(NativeObject.Decode)))
             {
+                token.ThrowIfCancellationRequested();
                 foreach (var key in References(source))
                 {
                     HashSet<string> owners;

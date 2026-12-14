@@ -10,8 +10,16 @@ namespace Company.EplanProjectConverter.Core
 {
     public static class ProjectFiles
     {
+        public static void VerifyOrdinaryBackup(string input, WorkerTicket job)
+        {
+            if (job.InputHash != ConversionCoordinator.Hash(input))
+                throw new IOException("Входной архив изменился.");
+            var xml = ReadDescriptor(input);
+            if (ArchiveFamily(xml) != "2026" || ProjectName(xml) != job.ProjectName || TransferHash(xml) != null)
+                throw new InvalidOperationException("Ожидалась обычная резервная копия EPLAN 2026.");
+        }
+
         // EPLAN .zw1 may be 7z. Read only the small backup descriptor to stdout.
-        // Reject equal or newer inputs before calling Restore.
         public static string ReadArchiveFamily(string path)
         {
             return ArchiveFamily(ReadDescriptor(path));

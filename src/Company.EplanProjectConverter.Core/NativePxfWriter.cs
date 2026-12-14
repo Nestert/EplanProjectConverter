@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -29,6 +30,12 @@ namespace Company.EplanProjectConverter.Core
 
         public static void Create(NativeBackup source, string directory)
         {
+            Create(source, directory, CancellationToken.None, delegate { });
+        }
+
+        internal static void Create(NativeBackup source, string directory, CancellationToken token, Action<string> report)
+        {
+            token.ThrowIfCancellationRequested();
             if (!ConversionCoordinator.IsAbsolute(directory) || Directory.Exists(directory) || File.Exists(directory))
                 throw new IOException("Для обмена требуется новая локальная папка.");
             if (source.PlatformVersion != new Version(SupportedVersion) || source.Pages.Length == 0)
@@ -46,8 +53,10 @@ namespace Company.EplanProjectConverter.Core
             string temporary = Path.Combine(directory, "project.epj.tmp");
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var xml = XmlWriter.Create(file, settings))
-                Write(source, xml);
+                Write(source, xml, token, report);
+            report("Копирование вложений");
             Attachments(source.Data, directory);
+            token.ThrowIfCancellationRequested();
             File.Move(temporary, Path.Combine(directory, "project.epj"));
         }
 
@@ -89,8 +98,9 @@ namespace Company.EplanProjectConverter.Core
             foreach (var child in header.Elements()) child.WriteTo(xml);
         }
 
-        private static void Write(NativeBackup source, XmlWriter xml)
+        private static void Write(NativeBackup source, XmlWriter xml, CancellationToken token, Action<string> report)
         {
+            report("Обработка библиотек");
             var connections = source.Connections.Where(c => !c.RequiresModelCheck).ToArray();
             var libraries = source.SymbolLibraries().ToArray();
             var metadata = source.ProjectObjects.ToLookup(n => n.Name.LocalName);
@@ -116,17 +126,27 @@ namespace Company.EplanProjectConverter.Core
             foreach (var library in libraries)
             {
                 Open(xml, library.Header);
-                foreach (var symbol in library.Symbols()) symbol.WriteTo(xml);
+                foreach (var symbol in library.Symbols())
+                {
+                    token.ThrowIfCancellationRequested();
+                    symbol.WriteTo(xml);
+                }
                 xml.WriteEndElement();
             }
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            new NativePageTree(source, true, files).WriteTo(xml);
+            report("Формы и изделия");
+            new NativePageTree(source, true, files, token).WriteTo(xml);
             foreach (var link in connections) link.Fields.WriteTo(xml);
             foreach (var entry in metadata["O116"]) entry.WriteTo(xml);
             foreach (var article in source.Parts.Articles) article.WriteTo(xml);
             foreach (var view in source.PropertyViews) NativeObjectPxf.Encode(view).WriteTo(xml);
-            foreach (var item in ProjectPlacements(source)) item.WriteTo(xml);
-            new NativePageTree(source, false, files).WriteTo(xml);
+            report("Размещения и 3D");
+            foreach (var item in ProjectPlacements(source))
+            {
+                token.ThrowIfCancellationRequested();
+                item.WriteTo(xml);
+            }
+            new NativePageTree(source, false, files, token, report).WriteTo(xml);
             var tail = new[] { "O219", "O217", "O261", "O263", "O218", "O256", "O254" };
             var images = source.Geometry.Where(g => HasOwner(g, "219/")).ToDictionary(g => g.Key);
             var written = new HashSet<string>();

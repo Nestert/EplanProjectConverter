@@ -12,7 +12,7 @@ namespace Company.EplanProjectConverter.Core
     {
         private readonly Dictionary<string, string[]> _groups = new Dictionary<string, string[]>();
         private const string Connections = "Соединения и выводы";
-        private readonly List<KeyValuePair<string, string>> _paths = new List<KeyValuePair<string, string>>();
+        private readonly List<PathDetail> _paths = new List<PathDetail>();
         private readonly Dictionary<string, string> _missingViewSources = new Dictionary<string, string>();
 
         public int MissingViewSourceCount { get { return _missingViewSources.Count; } }
@@ -106,17 +106,80 @@ namespace Company.EplanProjectConverter.Core
                 (via == null ? "" : " через " + via + " [" + (string)node.Attribute("A4081") + "]");
         }
 
-        private IEnumerable<string> MissingConnections(NativeModelIndex other)
+        // Keep only the information needed to explain a mismatch. A complete
+        // native routing record can include a very large coordinate array.
+        private sealed class PathDetail
         {
-            var remaining = other._groups[Connections].GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
-            foreach (var path in _paths)
+            internal readonly string Key, Id, Kind, Source, Target, Via, Description;
+            internal readonly int StartPin, EndPin;
+
+            internal PathDetail(NativeConnection link, string key)
+            {
+                Key = key;
+                Id = (string)link.Fields.Attribute("A1");
+                Kind = link.Fields.Name.LocalName;
+                Source = link.Source;
+                Target = link.Target;
+                StartPin = link.SourcePoint;
+                EndPin = link.TargetPoint;
+                Via = (string)link.Fields.Attribute("A4080");
+                Description = ConnectionDescription(link);
+            }
+
+            internal int? PinAt(string via, string end, int point)
+            {
+                if (Source == via && Target == end && EndPin == point) return StartPin;
+                if (Target == via && Source == end && StartPin == point) return EndPin;
+                return null;
+            }
+
+            internal string Explain(PathDetail[] added)
+            {
+                if (Via == null || Source == null || Target == null || Source == Target ||
+                    Via == Source || Via == Target) return "";
+                var candidates = added.Where(p => p.Kind == Kind && p.Via == null).ToArray();
+                var direct = candidates.Where(p => p.Source == Source && p.Target == Target &&
+                    p.StartPin == StartPin && p.EndPin == EndPin).Take(2).ToArray();
+                if (direct.Length == 1)
+                    return ". В " + direct[0].Id + " сохранены оба вывода, отсутствует механический проход.";
+                if (direct.Length > 1) return "";
+                var first = candidates.Where(p => p.PinAt(Via, Source, StartPin).HasValue).Take(2).ToArray();
+                var last = candidates.Where(p => p.PinAt(Via, Target, EndPin).HasValue).Take(2).ToArray();
+                if (first.Length != 1 || last.Length != 1 ||
+                    first[0].PinAt(Via, Source, StartPin) == last[0].PinAt(Via, Target, EndPin)) return "";
+                return ". В целевой модели соединение разделено на " + first[0].Id + " и " + last[0].Id +
+                    ". Проверьте механический проход.";
+            }
+        }
+
+        private static IEnumerable<PathDetail> Unmatched(PathDetail[] before, PathDetail[] after)
+        {
+            var remaining = after.GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Count());
+            foreach (var path in before)
             {
                 int count;
                 if (remaining.TryGetValue(path.Key, out count) && count > 0)
                     remaining[path.Key] = count - 1;
                 else
-                    yield return "Не совпало соединение " + path.Value;
+                    yield return path;
             }
+        }
+
+        public static IEnumerable<string> ConnectionChanges(IEnumerable<NativeConnection> before,
+            IEnumerable<NativeConnection> after)
+        {
+            return ConnectionChanges(before.Select(p => new PathDetail(p, ConnectionKey(p))).ToArray(),
+                after.Select(p => new PathDetail(p, ConnectionKey(p))).ToArray());
+        }
+
+        private static IEnumerable<string> ConnectionChanges(PathDetail[] before, PathDetail[] after)
+        {
+            // Explanation never changes the acceptance criterion or cancels a missing path.
+            var added = Unmatched(after, before).ToArray();
+            foreach (var path in Unmatched(before, after).Take(12))
+                yield return "Не совпало соединение " + path.Description + path.Explain(added);
+            foreach (var path in added.Take(12))
+                yield return "Добавлено в целевой модели " + path.Description;
         }
 
         public static string PotentialKey(NativeObject network, IDictionary<string, string> connections)
@@ -200,15 +263,17 @@ namespace Company.EplanProjectConverter.Core
         private void Capture(IEnumerable<XElement> pages, IEnumerable<NativeObject> functions,
             IEnumerable<NativeConnection> links, IEnumerable<NativeObject> points, IEnumerable<NativeObject> potentials,
             IEnumerable<string> forms, IEnumerable<NativeObject> placements, IEnumerable<XElement> articles,
-            IEnumerable<NativePartReference> parts, bool describe = false)
+            IEnumerable<NativePartReference> parts)
         {
             _groups.Add("Страницы", pages.Select(PageKey).ToArray());
             _groups.Add("Функции и выводы", functions.Select(FunctionKey).ToArray());
-            var connections = links.ToDictionary(link => (string)link.Fields.Attribute("A1"), ConnectionKey);
-            if (describe)
-                foreach (var link in links)
-                    _paths.Add(new KeyValuePair<string, string>(connections[(string)link.Fields.Attribute("A1")],
-                        ConnectionDescription(link)));
+            var connections = new Dictionary<string, string>();
+            foreach (var link in links)
+            {
+                var detail = new PathDetail(link, ConnectionKey(link));
+                connections.Add(detail.Id, detail.Key);
+                _paths.Add(detail);
+            }
             _groups.Add(Connections, connections.Values.ToArray());
             _groups.Add("Точки разрыва", points.Select(x => x.Key).ToArray());
             _groups.Add("Потенциалы", potentials.Select(x => PotentialKey(x, connections)).ToArray());
@@ -276,7 +341,7 @@ namespace Company.EplanProjectConverter.Core
             result._groups.Add(Files, Attachments(source.Data));
             result.Capture(source.Pages, source.Functions, source.Connections, source.InterruptionPoints,
                 source.Potentials, source.Forms.Select(FormKey), source.Instances,
-                source.Parts.Articles, source.Parts.References, true);
+                source.Parts.Articles, source.Parts.References);
             return result;
         }
 
@@ -327,8 +392,11 @@ namespace Company.EplanProjectConverter.Core
                 foreach (var group in new[] { "DOC", "Images" }) snapshot.AddFiles(group, Path.Combine(db, group));
                 other._groups.Add(Files, snapshot.Rows.ToArray());
             }
-            return _groups.Select(g => Difference(g.Key, g.Value, other._groups[g.Key]))
-                .Where(difference => difference != null).Concat(MissingConnections(other).Take(12)).ToArray();
+            var differences = _groups.Select(g => Difference(g.Key, g.Value, other._groups[g.Key]))
+                .Where(difference => difference != null).ToList();
+            if (differences.Count != 0)
+                differences.AddRange(ConnectionChanges(_paths.ToArray(), other._paths.ToArray()));
+            return differences;
         }
     }
 }
