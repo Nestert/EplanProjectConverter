@@ -76,8 +76,17 @@ namespace Company.EplanProjectConverter.Core
         // Extract only the fixed stream, never use member names from the .zw1 as destination paths.
         public static void ReadPayload(string archive, string output)
         {
+            using (var file = File.Open(output, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                CopyMember(archive, "DOC/" + FileName, file, Limit);
+        }
+
+        internal static void CopyMember(string archive, string member, Stream output, long limit)
+        {
+            if (archive.Contains("\"") || member.Contains("..") || member.Any(c =>
+                !char.IsLetterOrDigit(c) && c != '.' && c != '_' && c != '/'))
+                throw new IOException("Недопустимое имя файла.");
             string tar = Path.Combine(Environment.SystemDirectory, "tar.exe");
-            var start = new ProcessStartInfo(tar, "-xqOf \"" + archive + "\" DOC/" + FileName)
+            var start = new ProcessStartInfo(tar, "-xqOf \"" + archive + "\" " + member)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
             };
@@ -86,10 +95,9 @@ namespace Company.EplanProjectConverter.Core
                 try
                 {
                     process.BeginErrorReadLine();
-                    using (var file = File.Open(output, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                        CopyLimited(process.StandardOutput.BaseStream, file, Limit);
-                    if (!process.WaitForExit(10000) || process.ExitCode != 0 || new FileInfo(output).Length == 0)
-                        throw new IOException("В архиве не найдены данные для передачи. Повторите подготовку в EPLAN 2026.");
+                    long remaining = CopyLimited(process.StandardOutput.BaseStream, output, limit);
+                    if (!process.WaitForExit(10000) || process.ExitCode != 0 || remaining == limit)
+                        throw new IOException("Не удалось прочитать файл архива " + member);
                 }
                 finally { if (!process.HasExited) process.Kill(); }
             }

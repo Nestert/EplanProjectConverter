@@ -1,0 +1,300 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Xml.Linq;
+
+namespace Company.EplanProjectConverter.Core
+{
+    // A comparison across versions, independent of the later same-version restore snapshot.
+    public sealed class NativeModelIndex
+    {
+        private readonly Dictionary<string, string[]> _groups = new Dictionary<string, string[]>();
+        private const string Connections = "Соединения и выводы";
+        private readonly List<KeyValuePair<string, string>> _paths = new List<KeyValuePair<string, string>>();
+
+        private NativeModelIndex() { }
+
+        public static bool Equivalent(IEnumerable<string> first, IEnumerable<string> second)
+        {
+            return Difference(string.Empty, first.ToArray(), second.ToArray()) == null;
+        }
+
+        public static string Difference(string group, string[] before, string[] after)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var key in before)
+            {
+                int count;
+                counts.TryGetValue(key, out count);
+                counts[key] = count + 1;
+            }
+            int matched = 0;
+            foreach (var key in after)
+            {
+                int count;
+                if (!counts.TryGetValue(key, out count) || count == 0) continue;
+                counts[key] = count - 1;
+                matched++;
+            }
+            if (matched == before.Length && matched == after.Length) return null;
+            return group + " — всего " + before.Length + " → " + after.Length +
+                ", отсутствуют " + (before.Length - matched) + ", добавлены " + (after.Length - matched);
+        }
+
+        public static string ConnectionKey(NativeConnection link)
+        {
+            // Automatically generated connections may get new IDs. Keep both directed, indexed ends.
+            string unresolved = null;
+            if (link.Source == null || link.Target == null)
+            {
+                // Unplaced shields can share two null endpoints. Keep their cable and core identity.
+                unresolved = ProjectSnapshot.Digest(Structure(link.Fields.Element("P150")),
+                    Structure(link.Fields.Element("P11")),
+                    Identity(link.Fields, "A202", "A214", "A217", "A218", "A402",
+                        "A4003", "A4004", "A4005", "A4006"));
+            }
+            return ProjectSnapshot.Digest(link.Fields.Name.LocalName, link.Source, link.SourcePoint,
+                link.Target, link.TargetPoint, (string)link.Fields.Attribute("A201"), (string)link.Fields.Attribute("A205"),
+                (string)link.Fields.Attribute("A1381"), (string)link.Fields.Attribute("A1382"), (string)link.Fields.Attribute("A1383"),
+                (string)link.Fields.Attribute("A4080"), (string)link.Fields.Attribute("A4081"), unresolved);
+        }
+
+        private static string Endpoint(string name, string fallback, int index)
+        {
+            string label = string.IsNullOrWhiteSpace(name) ? fallback ?? "без объекта" : name;
+            if (label.Length > 120) label = label.Substring(0, 119) + "…";
+            return label + " [" + index + "]";
+        }
+
+        public static string ConnectionDescription(NativeConnection link)
+        {
+            var node = link.Fields;
+            var via = (string)node.Attribute("A4080");
+            var cable = node.Element("P150");
+            var properties = node.Element("P11");
+            if (link.Source == null && link.Target == null && cable != null)
+            {
+                string designation = (string)cable.Attribute("P20013") + (string)cable.Attribute("P20014");
+                string core = properties == null ? null : (string)properties.Attribute("P31004");
+                if (!string.IsNullOrEmpty(designation))
+                    return (string)node.Attribute("A1") + " · " + designation + " " + core + " (без конечных объектов)";
+            }
+            return (string)node.Attribute("A1") + " · " +
+                Endpoint((string)node.Attribute("A4003"), link.Source, link.SourcePoint) + " → " +
+                Endpoint((string)node.Attribute("A4004"), link.Target, link.TargetPoint) +
+                (via == null ? "" : " через " + via + " [" + (string)node.Attribute("A4081") + "]");
+        }
+
+        private IEnumerable<string> MissingConnections(NativeModelIndex other)
+        {
+            var remaining = other._groups[Connections].GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
+            foreach (var path in _paths)
+            {
+                int count;
+                if (remaining.TryGetValue(path.Key, out count) && count > 0)
+                    remaining[path.Key] = count - 1;
+                else
+                    yield return "Не совпало соединение " + path.Value;
+            }
+        }
+
+        public static string PotentialKey(NativeObject network, IDictionary<string, string> connections)
+        {
+            if (network.Kind != 192) return network.Key;
+            var members = new List<string>();
+            foreach (var field in network.Fields)
+            {
+                if (field.Code != 2722 && field.Code != 2724 && field.Code != 2725 && field.Code != 2726)
+                    throw new InvalidDataException("Неизвестное поле сети " + field.Code);
+                foreach (var value in field.Values)
+                {
+                    string member = value.ToString();
+                    if (field.Code == 2722 && !connections.TryGetValue(member, out member))
+                        throw new InvalidDataException("Нет соединения сети " + value);
+                    members.Add(field.Code + "=" + member);
+                }
+            }
+            return "192/" + ProjectSnapshot.PageIndex(members);
+        }
+
+        public static string FunctionKey(NativeObject item)
+        {
+            var node = NativeObjectPxf.Encode(item);
+            return ProjectSnapshot.Digest(item.Key, item.Parent, item.Owner,
+                Identity(node, "A145", "A1261", "A1262", "A1263", "A1381", "A1382", "A1383"),
+                PinText(node, "A185"), PinText(node, "A186"),
+                Structure(node.Element("P144")), Structure(node.Element("P150")),
+                Identity(node.Element("P11"), "P20012", "P20013", "P20014", "P20030", "P20034"));
+        }
+
+        // 2023 omits an empty pin text. Do not collapse whitespace or separators between pins.
+        public static string PinText(XElement node, string name)
+        {
+            return (string)node.Attribute(name) ?? string.Empty;
+        }
+
+        private static string Structure(XElement element)
+        {
+            if (element == null) return null;
+            return ProjectSnapshot.Digest(element.Attributes().OrderBy(a => a.Name.LocalName, StringComparer.Ordinal)
+                .SelectMany(a => new object[] { a.Name.LocalName, a.Value }).ToArray());
+        }
+
+        private static string Identity(XElement item, params string[] keys)
+        {
+            return ProjectSnapshot.Digest(keys.Select(k => item == null ? null : (string)item.Attribute(k)).Cast<object>().ToArray());
+        }
+
+        private static string PageKey(XElement node)
+        {
+            var structure = node.Element("P49");
+            if (structure == null) throw new InvalidDataException("Нет структуры страницы.");
+            return ProjectSnapshot.Digest(Identity(node, "A1", "A1101", "A1102", "A1103"),
+                Structure(structure));
+        }
+
+        private static string PartKey(NativePartReference part)
+        {
+            return ProjectSnapshot.Digest(part.Position, part.Number, part.Variant, part.Quantity,
+                part.Assembly, part.AssemblyMember);
+        }
+
+        public static string[] PartKeys(IEnumerable<NativePartReference> parts, IDictionary<string, string> connections)
+        {
+            // Preserve each owner's whole bill of materials, including on parallel links.
+            return parts.GroupBy(p => p.Owner).Select(group =>
+            {
+                string owner = group.Key;
+                if (owner.StartsWith("18/", StringComparison.Ordinal))
+                {
+                    string path;
+                    if (!connections.TryGetValue(owner, out path))
+                        throw new InvalidDataException("Нет соединения для ссылки на изделие " + owner);
+                    owner = "18/" + path;
+                }
+                return ProjectSnapshot.Digest(owner, ProjectSnapshot.PageIndex(group.Select(PartKey)));
+            }).ToArray();
+        }
+
+        private void Capture(IEnumerable<XElement> pages, IEnumerable<NativeObject> functions,
+            IEnumerable<NativeConnection> links, IEnumerable<NativeObject> points, IEnumerable<NativeObject> potentials,
+            IEnumerable<string> forms, IEnumerable<string> placements, IEnumerable<XElement> articles,
+            IEnumerable<NativePartReference> parts, bool describe = false)
+        {
+            _groups.Add("Страницы", pages.Select(PageKey).ToArray());
+            _groups.Add("Функции и выводы", functions.Select(FunctionKey).ToArray());
+            var connections = links.ToDictionary(link => (string)link.Fields.Attribute("A1"), ConnectionKey);
+            if (describe)
+                foreach (var link in links)
+                    _paths.Add(new KeyValuePair<string, string>(connections[(string)link.Fields.Attribute("A1")],
+                        ConnectionDescription(link)));
+            _groups.Add(Connections, connections.Values.ToArray());
+            _groups.Add("Точки разрыва", points.Select(x => x.Key).ToArray());
+            _groups.Add("Потенциалы", potentials.Select(x => PotentialKey(x, connections)).ToArray());
+            _groups.Add("Формы и рамки", forms.ToArray());
+            _groups.Add("Размещения", placements.ToArray());
+            _groups.Add("Изделия", articles.Select(x => Identity(x, "A1", "A2041", "A2042")).ToArray());
+            _groups.Add("Наборы изделий по владельцам", PartKeys(parts, connections));
+        }
+
+        private const string Files = "Документы и изображения";
+
+        private static string[] Attachments(NativeArchive data)
+        {
+            var snapshot = new ProjectSnapshot();
+            using (var hash = SHA256.Create())
+            {
+                foreach (var name in data.Names)
+                {
+                    var group = name.StartsWith("DOC/", StringComparison.OrdinalIgnoreCase) ? "DOC" :
+                        name.StartsWith("Images/", StringComparison.OrdinalIgnoreCase) ? "Images" : null;
+                    if (group == null) continue;
+                    snapshot.Add(group, name.Substring(group.Length + 1).Replace('/', '\\'),
+                        Convert.ToBase64String(hash.ComputeHash(data.Read(name))));
+                }
+            }
+            return snapshot.Rows.ToArray();
+        }
+
+        public static string ContourKey(XElement node, string parent, string owner)
+        {
+            // Existing geometry can be saved under a new application build after the import.
+            var copy = new XElement(node);
+            copy.DescendantsAndSelf().Attributes("Build").Remove();
+            return ProjectSnapshot.Digest(parent, owner, copy.ToString(SaveOptions.DisableFormatting));
+        }
+
+        private static string FormKey(XElement form)
+        {
+            return form.Name == "O169" ? ContourKey(form, null, null) : (string)form.Attribute("A1");
+        }
+
+        private static string PlacementKey(NativeObject item)
+        {
+            return item.IsFormPlacement ? ContourKey(NativeObjectPxf.Encode(item), item.Parent, item.Owner) : item.Key;
+        }
+
+        public static NativeModelIndex FromSource(NativeBackup source)
+        {
+            var result = new NativeModelIndex();
+            result._groups.Add(Files, Attachments(source.Data));
+            result.Capture(source.Pages, source.Functions, source.Connections, source.InterruptionPoints,
+                source.Potentials, source.Forms.Select(FormKey), source.Instances.Select(PlacementKey),
+                source.Parts.Articles, source.Parts.References, true);
+            return result;
+        }
+
+        private static byte[] ReadTable(string file, ref long remaining)
+        {
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Ссылка в рабочей копии.");
+            using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (var buffer = new BinaryReader(stream))
+            {
+                if (stream.Length > (256 << 20) || (remaining -= stream.Length) < 0)
+                    throw new InvalidDataException("Превышен размер данных для сверки.");
+                var bytes = buffer.ReadBytes((int)stream.Length);
+                if (bytes.Length != stream.Length) throw new EndOfStreamException();
+                return bytes;
+            }
+        }
+
+        // Only for an isolated 2023 project after the API has closed it. No writes or filesystem copy.
+        public IEnumerable<string> CompareClosedTarget(string project)
+        {
+            var other = new NativeModelIndex();
+            string db = Path.ChangeExtension(project, ".edb");
+            if (!ConversionCoordinator.IsAbsolute(project) ||
+                !string.Equals(Path.GetExtension(project), ".elk", StringComparison.OrdinalIgnoreCase) ||
+                (File.GetAttributes(project) & FileAttributes.ReparsePoint) != 0 ||
+                (File.GetAttributes(db) & FileAttributes.ReparsePoint) != 0 ||
+                File.Exists(Path.Combine(db, "NeedsDiagnostics.marker")))
+                throw new InvalidDataException("Не подтверждена рабочая копия EPLAN 2023.");
+            using (var link = new FileStream(project, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (var text = new StreamReader(link, System.Text.Encoding.Unicode))
+            {
+                if (link.Length > 65536 || text.ReadLine() != Path.GetFileName(db) || text.ReadLine() != "15.0")
+                    throw new InvalidDataException("Не подтверждена схема базы 15.0.");
+                long remaining = 1024L << 20;
+                Func<string, byte[]> read = name => ReadTable(Path.Combine(db, name), ref remaining);
+                var reader = new NativeRecordReader(read("Blob.eod"), read("XBlob.eod"));
+                Func<string, IEnumerable<NativeRecord>> rows = name =>
+                    reader.Read(name, read(name + ".eox"), read(name + ".eod"));
+                other.Capture(rows("Page").Select(NativePagePxf.Decode), rows("Function").Select(NativeObject.Decode),
+                    rows("Connection").Select(NativeConnection.Decode), rows("IPoint").Select(NativeObject.Decode),
+                    rows("Potential").Select(NativeObject.Decode), rows("Form").Select(row => row.Kind == 169
+                        ? FormKey(NativeObjectPxf.Encode(NativeObject.Decode(row))) : row.Kind + "/" + row.Id),
+                    rows("Instance").Select(NativeObject.Decode).Select(PlacementKey),
+                    rows("Article").Select(x => NativeObjectPxf.Encode(NativeObject.Decode(x))),
+                    rows("ArticleRef").Select(NativePartReference.Decode));
+                var snapshot = new ProjectSnapshot();
+                foreach (var group in new[] { "DOC", "Images" }) snapshot.AddFiles(group, Path.Combine(db, group));
+                other._groups.Add(Files, snapshot.Rows.ToArray());
+            }
+            return _groups.Select(g => Difference(g.Key, g.Value, other._groups[g.Key]))
+                .Where(difference => difference != null).Concat(MissingConnections(other).Take(12)).ToArray();
+        }
+    }
+}

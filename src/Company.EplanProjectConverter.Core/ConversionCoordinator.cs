@@ -39,16 +39,30 @@ namespace Company.EplanProjectConverter.Core
 
         public static bool ValidRoute(string source, string target, bool prepare, bool transfer, bool current)
         {
+            return ValidRoute(source, target, prepare, transfer, current, false);
+        }
+
+        public static bool ValidRoute(string source, string target, bool prepare, bool transfer, bool current, bool offline)
+        {
+            if (offline) return !prepare && !transfer && !current && source == "2026" && target == "2023";
             if (prepare) return !transfer && source == "2026" && target == source;
             if (transfer) return !current && CanImport(source, target);
             return Supports(source, target);
         }
 
+        public static string[] AvailableVersions(string host, bool offline, Func<string[]> discover)
+        {
+            if (offline && host == "2023") return new[] { host };
+            return discover();
+        }
+
         public static void Validate(ConversionRequest request, string host, string[] installed)
         {
             if (request == null || !request.Direct && !ValidRoute(request.SourceVersion, request.TargetVersion,
-                request.PrepareTransfer, request.TransferInput, request.CurrentProject))
+                request.PrepareTransfer, request.TransferInput, request.CurrentProject, request.Offline))
                 throw new InvalidOperationException("Недопустимое направление конвертации.");
+            if (request.Offline && !string.IsNullOrEmpty(request.HelperFolder))
+                throw new InvalidOperationException("Автономная конвертация исключает передачу архива помощнику.");
             if (request.Direct && !installed.Contains("2026") && string.IsNullOrWhiteSpace(request.HelperFolder))
                 throw new InvalidOperationException("Для чтения обычного архива нужен EPLAN 2026 на этом ПК или помощник через общую папку.");
             if (!installed.Contains(request.TargetVersion))

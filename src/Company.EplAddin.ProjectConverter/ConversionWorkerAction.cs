@@ -30,7 +30,7 @@ namespace Company.EplAddin.ProjectConverter
                 context.GetParameter("JobId", ref id);
                 string root = EplanProcessLauncher.Folder(id);
                 var ticket = EplanProcessLauncher.Read<WorkerTicket>(Path.Combine(root, "job.json"));
-                if (ticket == null || id != ticket.Id || (ticket.Phase != "target" && ticket.Phase != "import" && ticket.Phase != "export")) return false;
+                if (ticket == null || id != ticket.Id || (ticket.Phase != "target" && ticket.Phase != "offline" && ticket.Phase != "import" && ticket.Phase != "export")) return false;
                 string reply = Path.Combine(root, ticket.Phase + ".json");
                 using (File.Open(reply + ".started", FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
                 var result = Run(ticket, delegate(string stage, string status)

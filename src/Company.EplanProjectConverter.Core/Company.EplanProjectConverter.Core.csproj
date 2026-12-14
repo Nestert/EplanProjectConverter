@@ -40,6 +40,25 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="NativeModelIndex.cs" />
+    <Compile Include="NativePxfWriter.cs" />
+    <Compile Include="NativePartCatalog.cs" />
+    <Compile Include="NativeSymbolLibrary.cs" />
+    <Compile Include="NativeSymbolIndex.cs" />
+    <Compile Include="NativeProjectPxf.cs" />
+    <Compile Include="NativeSettingsPxf.cs" />
+    <Compile Include="NativePageTree.cs" />
+    <Compile Include="NativeArchive.cs" />
+    <Compile Include="NativeGeometryStream.cs" />
+    <Compile Include="NativeInstancePxf.cs" />
+    <Compile Include="NativeObjectPxf.cs" />
+    <Compile Include="NativeMateStream.cs" />
+    <Compile Include="NativeObject.cs" />
+    <Compile Include="NativeFields.cs" />
+    <Compile Include="NativeConnection.cs" />
+    <Compile Include="NativeBackup.cs" />
+    <Compile Include="NativePagePxf.cs" />
+    <Compile Include="NativeRecordReader.cs" />
     <Compile Include="ConversionModels.cs" />
     <Compile Include="ConversionCoordinator.cs" />
     <Compile Include="ProjectFiles.cs" />

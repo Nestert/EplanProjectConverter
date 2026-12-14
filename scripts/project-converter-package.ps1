@@ -5,7 +5,7 @@ function Assert-ConverterBinaries {
 
     foreach ($name in 'Company.EplAddin.ProjectConverter.dll', 'Company.EplanProjectConverter.Core.dll') {
         $file = Get-Item -LiteralPath (Join-Path $Bin $name) -ErrorAction Stop
-        if ($file.VersionInfo.Comments -ne "EPLAN $EplanVersion" -or $file.VersionInfo.FileVersion -ne '1.2.0.0') {
+        if ($file.VersionInfo.Comments -ne "EPLAN $EplanVersion" -or $file.VersionInfo.FileVersion -ne '1.3.0.4') {
             throw "Project Converter binary version mismatch in $file"
         }
     }
@@ -31,7 +31,7 @@ function Assert-ConverterPackage {
 
     [xml]$xml = Get-Content -LiteralPath (Join-Path $Root 'CFG\install.xml') -Raw
     if ($xml.SelectSingleNode("//Setting[@name='Versions']/Val").InnerText -ne "$EplanVersion.*" -or
-        $xml.SelectSingleNode("//Setting[@name='Version']/Val").InnerText -ne '1.2.0' -or
+        $xml.SelectSingleNode("//Setting[@name='Version']/Val").InnerText -ne '1.3.0' -or
         $xml.SelectSingleNode("//Setting[@name='CompanyEplanProjectConverter']/Val").InnerText -ne 'Company.EplAddin.ProjectConverter') {
         throw "Project Converter package version mismatch. Expected EPLAN $EplanVersion.*"
     }

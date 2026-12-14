@@ -8,10 +8,10 @@ Windows x64, Windows PowerShell 5.1 и установленная целевая
 
 ## Сборка пакета
 
-Запустите из корня репозитория. Для 2023 замените значение переменной на `'2023'`.
+Запустите из корня репозитория. Для автономной сборки используйте 2023.
 
 ```powershell
-$v = '2026'
+$v = '2023'
 foreach ($step in 'build-project-converter','stage-project-converter','create-project-converter-distribution') {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\$step.ps1" -EplanVersion $v -Configuration Release
     if ($LASTEXITCODE) { throw "$step failed for EPLAN $v" }
@@ -36,9 +36,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\TOOLS\register-project
 
 Для централизованной регистрации через `CFG\install.xml` есть скрипт `scripts\install-project-converter-addon.ps1` с параметрами `-Configuration Release -EplanVersion 2026 -Operation register`. Для удаления используйте тот же скрипт с `-Operation unregister`. Выберите только один способ регистрации.
 
-При работе плагин ищет другие версии платформы в стандартной папке EPLAN\Platform и рядом с текущей установкой. Если целевая версия находится в другом месте, запустите обработку архива прямо в нужной версии EPLAN.
+Для работы с другими платформами вне автономного режима плагин ищет другие версии платформы в стандартной папке EPLAN\Platform и рядом с текущей установкой. Если целевая версия находится в другом месте, запустите обработку архива прямо в нужной версии EPLAN.
 
 ## Проверка перед распространением
+
+Из Windows PowerShell x64 после Release для 2023 запустите проверку формы с обычной копией 2026.0.3.25794. Тест проверяет выбор режима без конвертации.
+
+```powershell
+powershell.exe -NoProfile -Sta -ExecutionPolicy Bypass -File .\scripts\test-project-converter-offline.ps1 -Configuration Release -Archive 'D:\Test\Example.zw1'
+```
 
 - Проверьте обе Release-сборки и консольные тесты. Сравните содержимое ZIP с подготовленным пакетом и его манифестом. Проверьте установочные скрипты с `-WhatIf`.
 - Для проверки в приложении используйте копию тестового проекта. После установки перезапустите EPLAN. Проверьте, что в группе «Инструменты проекта» одна кнопка и доступны обе команды `CompanyProjectConverterOpen` и `CompanyProjectConverterWorker`.

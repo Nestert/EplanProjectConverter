@@ -5,9 +5,10 @@ namespace Company.EplanProjectConverter.Core
     public sealed class ConversionRequest
     {
         public string HelperFolder { get; set; }
+        public bool Offline { get; set; }
         public bool Direct
         {
-            get { return !CurrentProject && !PrepareTransfer && !TransferInput && SourceVersion == "2026" && TargetVersion == "2023"; }
+            get { return !Offline && !CurrentProject && !PrepareTransfer && !TransferInput && SourceVersion == "2026" && TargetVersion == "2023"; }
         }
         public string Descriptor { get; set; }
         public bool CurrentProject { get; set; }
@@ -43,6 +44,9 @@ namespace Company.EplanProjectConverter.Core
         public bool ValidFor(string version)
         {
             if (!ProjectFiles.ValidName(ProjectName)) return false;
+            if (Phase == "offline")
+                return TargetVersion == version && DirectExchange.IsDigest(InputHash) && PayloadHash == null &&
+                    ConversionCoordinator.ValidRoute(SourceVersion, TargetVersion, PrepareTransfer, TransferInput, PreparedCopy, true);
             if (Phase == "target")
                 return TargetVersion == version && ConversionCoordinator.ValidRoute(SourceVersion, TargetVersion,
                     PrepareTransfer, TransferInput, PreparedCopy);

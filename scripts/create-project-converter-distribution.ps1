@@ -10,12 +10,12 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$prefix = 'Company.EplanProjectConverter/1.2.0'
+$prefix = 'Company.EplanProjectConverter/1.3.0'
 $source = Join-Path $repoRoot "artifacts\project-converter\$EplanVersion\$Configuration\addon\$prefix"
 Assert-ConverterPackage $source $EplanVersion
 $folder = Join-Path $repoRoot 'artifacts\distribution'
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
-$name = "Company.EplanProjectConverter-1.2.0-EPLAN$EplanVersion-$Configuration.zip"
+$name = "Company.EplanProjectConverter-1.3.0-preview.4-EPLAN$EplanVersion-$Configuration.zip"
 $zip = Join-Path $folder $name
 $stream = [IO.File]::Create($zip)
 try {

@@ -103,6 +103,7 @@ namespace Company.EplAddin.ProjectConverter
                 return ProjectSnapshot.PageIndex(finder.GetPages(null).Select(page => page.Name));
         }
 
+        private NativeModelIndex _offlineIndex;
         private string _transferIndex;
         private string _transferHash;
 
@@ -191,6 +192,11 @@ namespace Company.EplAddin.ProjectConverter
         {
             string folder = Work("exchange");
             _transferIndex = TransferPackage.Unpack(zip, folder, _job.SourceVersion, _job.ProjectName, hash);
+            ImportExchange(folder);
+        }
+
+        private void ImportExchange(string folder)
+        {
             using (new LockingStep())
             using (var reader = new Import())
                 reader.PXFProject(Path.Combine(folder, "project.epj"), Source, false);
@@ -227,13 +233,25 @@ namespace Company.EplAddin.ProjectConverter
             if (!_job.PreparedCopy)
             {
                 var input = Work("input.zw1");
-                if (_job.Phase == "import")
+                if (_job.Phase == "offline" || _job.Phase == "import")
                 {
-                    VerifyInput(input);
+                    if (_job.Phase == "import") VerifyInput(input);
                     if (Directory.Exists(Work("original")) && Directory.EnumerateFileSystemEntries(Work("original")).Any())
                         throw new IOException("Рабочая папка уже существует.");
                     Directory.CreateDirectory(Work("original"));
-                    ImportPackage(Work("transfer.zip"), _job.PayloadHash);
+                    if (_job.Phase == "offline")
+                    {
+                        var folder = Work("exchange");
+                        using (File.Open(input, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            VerifyInput(input);
+                            var backup = NativeBackup.ReadRecords(input);
+                            _offlineIndex = NativeModelIndex.FromSource(backup);
+                            NativePxfWriter.Create(backup, folder);
+                        }
+                        Stage("Импорт в EPLAN 2023", delegate { ImportExchange(folder); });
+                    }
+                    else ImportPackage(Work("transfer.zip"), _job.PayloadHash);
                     _reply.InputHash = _job.InputHash;
                     _reply.PayloadHash = _job.PayloadHash;
                     return;
@@ -275,7 +293,8 @@ namespace Company.EplAddin.ProjectConverter
         internal void ConvertAndVerify()
         {
             string project = Source;
-            Stage(_job.PrepareTransfer ? "Подготовка архива для передачи" :
+            Stage(_job.Phase == "offline" ? "Автономное преобразование 2026 → 2023" :
+                _job.PrepareTransfer ? "Подготовка архива для передачи" :
                 (_job.TransferInput || _job.Phase == "import") ? "Импорт EPJ в EPLAN " + _job.TargetVersion :
                 "Обновление копии в EPLAN " + _job.TargetVersion, UpgradeCopy);
             ProjectSnapshot reference = null;
@@ -287,6 +306,15 @@ namespace Company.EplAddin.ProjectConverter
             });
             if (!_reply.UpgradeVerified) return;
 
+            if (_job.Phase == "offline")
+            {
+                Stage("Сверка с исходным архивом", delegate
+                {
+                    _reply.Differences.AddRange(_offlineIndex.CompareClosedTarget(project));
+                    if (_reply.Differences.Count != 0) _reply.UpgradeVerified = false;
+                });
+                if (!_reply.UpgradeVerified) return;
+            }
             string archive = Work("result.zw1");
             Stage("Резервирование", delegate
             {
@@ -320,6 +348,8 @@ namespace Company.EplAddin.ProjectConverter
                 var restored = Path.Combine(Directory.CreateDirectory(Work("restore")).FullName, _job.ProjectName + ".elk");
                 RestoreTo(archive, restored);
                 _reply.Differences.AddRange(SnapshotComparer.Compare(reference, Inspect(restored)));
+                if (_job.Phase == "offline" && _reply.Differences.Count == 0)
+                    _reply.Differences.AddRange(_offlineIndex.CompareClosedTarget(restored));
                 _reply.RestoreVerified = _reply.Differences.Count == 0;
             });
         }

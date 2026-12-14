@@ -32,7 +32,11 @@ namespace Company.EplAddin.ProjectConverter
         private bool _workerPending;
 
         public static string HostVersion { get { return EplanProcessLauncher.HostVersion; } }
-        public static string[] InstalledVersions() { return EplanProcessLauncher.Installations().Keys.ToArray(); }
+        public static string[] AvailableVersions(bool offline)
+        {
+            return ConversionCoordinator.AvailableVersions(HostVersion, offline,
+                () => EplanProcessLauncher.Installations().Keys.ToArray());
+        }
         public static string CurrentProjectPath() { return EplanConversionApi.Current(); }
         public static string ArchiveDescriptor(string path) { return ProjectFiles.ReadDescriptor(path); }
 
@@ -43,7 +47,7 @@ namespace Company.EplAddin.ProjectConverter
             _completed = completed;
             _job = new WorkerTicket
             {
-                Id = Guid.NewGuid().ToString("N"), Phase = request.Direct ? "export" : "target",
+                Id = Guid.NewGuid().ToString("N"), Phase = request.Offline ? "offline" : request.Direct ? "export" : "target",
                 ProjectName = request.CurrentProject ? Path.GetFileNameWithoutExtension(request.SourcePath) :
                     ProjectFiles.ProjectName(request.Descriptor),
                 PrepareTransfer = request.PrepareTransfer, TransferInput = request.TransferInput,
@@ -58,7 +62,7 @@ namespace Company.EplAddin.ProjectConverter
         public static void Start(ConversionRequest request, Action<string, string> progress, Action<ConversionResult> completed)
         {
             if (_active != null) throw new InvalidOperationException("Конвертация уже выполняется.");
-            ConversionCoordinator.Validate(request, HostVersion, InstalledVersions());
+            ConversionCoordinator.Validate(request, HostVersion, AvailableVersions(request != null && request.Offline));
             if (!File.Exists(request.SourcePath)) throw new InvalidOperationException("Исходный файл недоступен.");
             var run = new ConversionService(request, progress, completed);
             _active = run;
@@ -97,7 +101,7 @@ namespace Company.EplAddin.ProjectConverter
                 string descriptor = ProjectFiles.ReadDescriptor(Path.Combine(_root, "input.zw1"));
                 if (descriptor != _request.Descriptor)
                     throw new InvalidOperationException("Описание архива изменилось. Выберите его повторно.");
-                if (_request.Direct)
+                if (_request.Direct || _request.Offline)
                     _job.InputHash = ConversionCoordinator.Hash(Path.Combine(_root, "input.zw1"));
                 _progress("Копирование архива", "Выполнено");
             }
@@ -111,7 +115,7 @@ namespace Company.EplAddin.ProjectConverter
             try
             {
                 if (_process == null && _remote == null && _cancelled) throw new OperationCanceledException();
-                bool importHere = _job.Phase == "import" && HostVersion == _job.TargetVersion;
+                bool importHere = (_job.Phase == "import" || _job.Phase == "offline") && HostVersion == _job.TargetVersion;
                 if ((!_started || importHere) && EplanBusyDetector.IsBusy())
                 {
                     _timer.Start();
@@ -133,7 +137,7 @@ namespace Company.EplAddin.ProjectConverter
                 string version = _job.Phase == "export" ? _job.SourceVersion : _job.TargetVersion;
                 if (importHere)
                 {
-                    // Run only the EPJ import here. The newer database stays in the 2026 worker.
+                    // Both paths import an EPJ. The older platform never opens the 2026 database.
                     _workerPending = true;
                     var local = ConversionWorkerAction.Run(_job, _progress);
                     AcceptReply(local, version);
@@ -174,7 +178,7 @@ namespace Company.EplAddin.ProjectConverter
             if (!File.Exists(path))
             {
                 if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
-                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.2.0 и лицензию.");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.4 и лицензию.");
             }
             var reply = EplanProcessLauncher.Read<WorkerReply>(path);
             if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
@@ -191,7 +195,7 @@ namespace Company.EplAddin.ProjectConverter
             if (DirectHelper.NeedsReview(_root)) throw new IOException("Требуется диагностика.");
             if (reply.Differences != null) _result.Differences.AddRange(reply.Differences);
             if (!string.IsNullOrEmpty(reply.Error)) throw new InvalidOperationException(reply.Error);
-            if (_request.Direct && reply.InputHash != _job.InputHash)
+            if ((_request.Direct || _request.Offline) && reply.InputHash != _job.InputHash)
                 throw new IOException("Ответ относится к другому архиву.");
             if (_job.Phase == "export")
             {
@@ -250,8 +254,9 @@ namespace Company.EplAddin.ProjectConverter
             _result.ArchivePath = output;
             _result.Success = true;
             _result.Status = _job.PrepareTransfer ? "Готово к передаче" :
-                (_job.TransferInput || _request.Direct) ? "Импортировано. Требуется сверка" : "Проверено";
+                (_job.TransferInput || _request.Direct || _request.Offline) ? "Импортировано. Требуется сверка" : "Проверено";
             _result.Message = (_job.PrepareTransfer ? "Передайте этот .zw1 на другой компьютер. Выберите его в плагине целевой версии." :
+                _request.Offline ? "Локальная копия восстановлена в EPLAN 2023. Сверены страницы, функции, выводы соединений, изделия и вложения. Обмен EPJ может изменить свойства. Проверьте схемы и 3D." :
                 (_job.TransferInput || _request.Direct) ? "Архив EPLAN " + _job.TargetVersion + " восстановлен. Страницы, обозначения функций и число соединений сверены. Возможны потери при обмене EPJ. Проверьте схемы и 3D." :
                 "Архив восстановлен в EPLAN " + _job.TargetVersion + ". Данные после восстановления совпадают с обновлённой копией.") +
                 " SHA-256 " + reply.ArchiveHash;

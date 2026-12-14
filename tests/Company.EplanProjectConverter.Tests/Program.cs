@@ -9,8 +9,38 @@ namespace Company.EplanProjectConverter.Tests
 {
     internal static class Program
     {
-        private static int Main()
+        private static int Main(string[] args)
         {
+#if !CONVERTER_PROBE
+            if (args.Length == 3 && args[0] == "--compare-native-closed")
+            {
+                var index = NativeModelIndex.FromSource(NativeBackup.ReadRecords(Path.GetFullPath(args[1])));
+                var differences = index.CompareClosedTarget(Path.GetFullPath(args[2])).ToArray();
+                foreach (string line in differences) Console.WriteLine(line);
+                return differences.Length == 0 ? 0 : 1;
+            }
+            if ((args.Length == 3 || args.Length == 4) && args[0] == "--compare-native-epj")
+                return NativeXmlComparison.CompareDocuments(args[1], args[2], args.Length == 4 ? args[3] : null);
+            if (args.Length == 3 && args[0] == "--write-native-exchange")
+            {
+                try
+                {
+                    var sample = NativeBackup.ReadRecords(Path.GetFullPath(args[1]));
+                    NativePxfWriter.Create(sample, Path.GetFullPath(args[2]));
+                    Console.WriteLine("Experimental EPJ written, pages {0}, part cards {1}, pending O18 {2}",
+                        sample.Pages.Length, sample.Parts.Articles.Length, sample.Connections.Count(c => c.RequiresModelCheck));
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine(ex);
+                    return 1;
+                }
+            }
+            if (args.Length == 3 && args[0] == "--check-native-records")
+                return NativeXmlComparison.CompareRecords(args[1], args[2]);
+#endif
+            if (args.Length != 0) return 2;
             var tests = new TestRunner();
             tests.Run("Only upgrades to a newer installed family", Routes);
             tests.Run("Source, destination and archive checks", Paths);
@@ -20,7 +50,30 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Archive metadata", Formats);
             tests.Run("Restore missing attachments, reject conflicts", Attachments);
 #if !CONVERTER_PROBE
+            tests.Run("Native placement ownership and signed fields", NativeRecordTests.PlacementFields);
+            tests.Run("Resolve master images by original directory", NativeRecordTests.MasterImagePaths);
+            tests.Run("Offline archive paths, checksums and limits", NativeRecordTests.ArchiveRecords);
+            tests.Run("Offline archive link metadata and schema", NativeRecordTests.ArchiveLink);
+            tests.Run("Part reference header, owner and index", NativeRecordTests.ArticleReference);
+            tests.Run("Part variant and nested templates", NativeRecordTests.Article);
+            tests.Run("Plot frame columns and bounds", NativeRecordTests.PlotFrame);
+            tests.Run("Standalone contour and stream", NativeRecordTests.Contours);
+            tests.Run("Symbol index order and integrity", NativeRecordTests.SymbolIndex);
+            tests.Run("Symbol libraries and legacy row stride", NativeRecordTests.Symbols);
+            tests.Run("Exact shape bytes", NativeRecordTests.ShapeBytes);
+            tests.Run("Native mesh stream", NativeRecordTests.MeshStream);
+            tests.Run("3D attachment vectors", NativeRecordTests.GeometryStreams);
+            tests.Run("Native function properties and children", NativeRecordTests.FunctionFields);
+            tests.Run("Article owners survive connection renumbering", NativeRecordTests.OwnerIdentity);
+            tests.Run("Cable and embedded connection", NativeRecordTests.EmbeddedCable);
+            tests.Run("Compare potential membership, not generated ID", NativeRecordTests.NetworkMembership);
+            tests.Run("Native model multiplicity", NativeRecordTests.ModelIndex);
+            tests.Run("Native connection endpoints", NativeRecordTests.Connections);
+            tests.Run("Long article references and table identity", NativeRecordTests.LongReference);
+            tests.Run("Native object records and compressed continuations", NativeRecordTests.Run);
             tests.Run("Ordinary 2026 backup from 2023", Direct);
+            tests.Run("Offline job runs in 2023 alone", Offline);
+            tests.Run("Offline conversion never scans other platforms in 2023", OfflineDiscovery);
             tests.Run("Shared folder round trip and integrity", Exchange);
             tests.Run("Prepared transfer between two computers", Transfer);
             tests.Run("Semantic snapshot checks", SnapshotTests.Run);
@@ -107,6 +160,46 @@ namespace Company.EplanProjectConverter.Tests
             cancelled.RecordRestore(new string[0]);
             cancelled.Cancel();
             Assert.True(!cancelled.Passed, "Published cancelled job");
+        }
+
+        private static void OfflineDiscovery()
+        {
+            Func<string[]> forbidden = delegate { throw new InvalidOperationException("Unexpected discovery"); };
+            var versions = ConversionCoordinator.AvailableVersions("2023", true, forbidden);
+            Assert.True(versions.Length == 1 && versions[0] == "2023", "Only the running host is required");
+            Func<string[]> installed = delegate { return new[] { "2023", "2026" }; };
+            Assert.Equal(2, ConversionCoordinator.AvailableVersions("2023", false, installed).Length,
+                "Retain upgrades and explicit helper choice");
+            Assert.Equal(2, ConversionCoordinator.AvailableVersions("2026", true, installed).Length,
+                "Another host must still discover 2023");
+        }
+
+        private static void Offline()
+        {
+            var request = new ConversionRequest { SourceVersion = "2026", TargetVersion = "2023", Offline = true,
+                SourcePath = @"C:\jobs\plain.zw1", Destination = @"C:\out" };
+            var installed = new[] { "2023" };
+            Assert.True(!request.Direct, "No helper export");
+            ConversionCoordinator.Validate(request, "2023", installed);
+            request.HelperFolder = @"\\server\trusted";
+            Reject(delegate { ConversionCoordinator.Validate(request, "2023", installed); });
+            request.HelperFolder = null;
+            request.TransferInput = true;
+            Reject(delegate { ConversionCoordinator.Validate(request, "2023", installed); });
+            request.TransferInput = false;
+            request.SourceVersion = "2025";
+            Reject(delegate { ConversionCoordinator.Validate(request, "2023", installed); });
+            var job = new WorkerTicket { Phase = "offline", ProjectName = "Test", SourceVersion = "2026",
+                TargetVersion = "2023", InputHash = new string('a', 64) };
+            Assert.True(job.ValidFor("2023") && !job.ValidFor("2026"), "Offline only in target");
+            job.PayloadHash = job.InputHash;
+            Assert.True(!job.ValidFor("2023"), "No prepared payload");
+            job.PayloadHash = null;
+            job.PreparedCopy = true;
+            Assert.True(!job.ValidFor("2023"), "No open project");
+            job.PreparedCopy = false;
+            job.InputHash = null;
+            Assert.True(!job.ValidFor("2023"), "Needs input digest");
         }
 
         private static void Direct()

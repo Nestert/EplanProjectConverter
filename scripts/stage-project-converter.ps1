@@ -10,8 +10,8 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $base = Join-Path $repoRoot "artifacts\project-converter\$EplanVersion\$Configuration"
 $build = Join-Path $base 'build'
-$template = Join-Path $repoRoot 'packaging\Company.EplanProjectConverter\1.2.0'
-$destination = Join-Path $base 'addon\Company.EplanProjectConverter\1.2.0'
+$template = Join-Path $repoRoot 'packaging\Company.EplanProjectConverter\1.3.0'
+$destination = Join-Path $base 'addon\Company.EplanProjectConverter\1.3.0'
 Assert-ConverterBinaries $build $EplanVersion
 
 $files = 'CFG\install.xml', 'INSTALL.cmd', 'UNINSTALL.cmd', 'INSTALL-RU.txt'

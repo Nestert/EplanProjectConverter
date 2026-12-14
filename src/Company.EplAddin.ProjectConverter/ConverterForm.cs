@@ -18,7 +18,7 @@ namespace Company.EplAddin.ProjectConverter
         private readonly KeyboardShortcutGuard _guard;
         private readonly ConverterHistory _history;
         private readonly AtomicJsonFile _settings;
-        private readonly string[] _versions;
+        private string[] _versions;
         private readonly Timer _timer = new Timer { Interval = 500 };
         private readonly Stopwatch _elapsed = new Stopwatch();
         private readonly TableLayoutPanel _inputs = new TableLayoutPanel
@@ -36,6 +36,7 @@ namespace Company.EplAddin.ProjectConverter
         private readonly Button _start = new Button { AutoSize = true };
         private readonly Button _prepare = new Button { Text = "Подготовить для передачи", AutoSize = true, Visible = false };
         private readonly Label _details = new Label { AutoSize = true, Margin = new Padding(8, 7, 0, 0) };
+        private readonly CheckBox _offline = new CheckBox { Text = "Автономно в EPLAN 2023 (экспериментально)", AutoSize = true, Checked = true };
         private readonly CheckBox _useHelper = new CheckBox { Text = "Помощник 2026 в общей папке", AutoSize = true };
         private readonly TextBox _helperFolder = new TextBox { Dock = DockStyle.Fill };
         private readonly Button _browseHelper = new Button { Text = "Обзор…", AutoSize = true };
@@ -70,8 +71,8 @@ namespace Company.EplAddin.ProjectConverter
             _history = new ConverterHistory(directory);
             BuildLayout();
             LoadSettings();
-            _versions = ConversionService.InstalledVersions().Where(v => v != null && ConversionCoordinator.Family(v) == v)
-                .Distinct().OrderBy(v => v, StringComparer.Ordinal).ToArray();
+            _versions = new[] { ConversionService.HostVersion };
+            _offline.CheckedChanged += delegate { UpdateTargets(); };
             _useHelper.CheckedChanged += delegate { UpdateControls(); };
             _helperFolder.TextChanged += delegate { UpdateControls(); };
             _browseHelper.Click += delegate { HelperTab.Browse(this, _helperFolder); };
@@ -85,7 +86,7 @@ namespace Company.EplAddin.ProjectConverter
             _folder.Click += delegate { ConverterHistory.OpenFileLocation(this, _result.ArchivePath, null); };
             _report.Click += delegate { ConverterHistory.OpenFileLocation(this, _result.ArchivePath, _result.ReportPath); };
             _timer.Tick += delegate { ShowStatus(); };
-            _status.Text = "Установленные версии EPLAN — " + string.Join(", ", _versions);
+            _status.Text = "Текущая версия EPLAN — " + ConversionService.HostVersion;
             UpdateTargets();
             _guard = new KeyboardShortcutGuard(this, eplanWindow);
         }
@@ -131,9 +132,11 @@ namespace Company.EplAddin.ProjectConverter
             _inputs.SetColumnSpan(data, 2);
             _inputs.Controls.Add(_mode, 0, 4);
             _inputs.SetColumnSpan(_mode, 3);
-            _inputs.Controls.Add(_useHelper, 0, 5);
-            _inputs.Controls.Add(_helperFolder, 1, 5);
-            _inputs.Controls.Add(_browseHelper, 2, 5);
+            _inputs.Controls.Add(_offline, 0, 5);
+            _inputs.SetColumnSpan(_offline, 3);
+            _inputs.Controls.Add(_useHelper, 0, 6);
+            _inputs.Controls.Add(_helperFolder, 1, 6);
+            _inputs.Controls.Add(_browseHelper, 2, 6);
             var actions = Row(_start, _prepare, _cancel, _folder, _report);
             actions.Dock = DockStyle.Bottom;
             actions.Padding = new Padding(0, 6, 0, 6);
@@ -183,7 +186,7 @@ namespace Company.EplAddin.ProjectConverter
             _current.Enabled = _archive.Enabled = false;
             _folder.Enabled = _report.Enabled = false;
             _output.Clear();
-            _status.Text = "Установленные версии EPLAN — " + string.Join(", ", _versions);
+            _status.Text = "Текущая версия EPLAN — " + ConversionService.HostVersion;
             UpdateTargets();
         }
 
@@ -242,6 +245,7 @@ namespace Company.EplAddin.ProjectConverter
                 _descriptor = (string)args.Result;
                 _version.Text = ProjectFiles.ArchiveFamily(_descriptor);
                 _portable = ProjectFiles.TransferHash(_descriptor) != null;
+                _offline.Checked = true;
                 _details.Text = "Сборка " + ProjectFiles.ProductVersion(_descriptor) +
                     (_portable ? " · Для передачи" : " · Обычный архив");
                 _output.Text = "Проект — " + ProjectFiles.ProjectName(_descriptor) + "\r\n" + _details.Text + "\r\n";
@@ -270,6 +274,10 @@ namespace Company.EplAddin.ProjectConverter
             _target.Items.Clear();
             if (_version.TextLength > 0)
             {
+                bool localArchive = !_portable && !_currentProject && _version.Text == "2026" && _offline.Checked;
+                _versions = ConversionService.AvailableVersions(localArchive)
+                    .Where(v => v != null && ConversionCoordinator.Family(v) == v)
+                    .Distinct().OrderBy(v => v, StringComparer.Ordinal).ToArray();
                 _target.Items.AddRange(_versions.Where(v => _portable ?
                     ConversionCoordinator.CanImport(_version.Text, v) :
                     ConversionCoordinator.Supports(_version.Text, v) ||
@@ -292,9 +300,14 @@ namespace Company.EplAddin.ProjectConverter
             get { return !_portable && !_currentProject && _version.Text == "2026" && _target.Text == "2023"; }
         }
 
+        private bool Offline
+        {
+            get { return Direct && _offline.Checked; }
+        }
+
         private bool Remote
         {
-            get { return Direct && (!_versions.Contains("2026") || _useHelper.Checked); }
+            get { return Direct && !Offline && (!_versions.Contains("2026") || _useHelper.Checked); }
         }
 
         private void UpdateControls()
@@ -304,9 +317,10 @@ namespace Company.EplAddin.ProjectConverter
             _prepare.Enabled = !_busy && canPrepare && !string.IsNullOrWhiteSpace(_destination.Text);
             _start.Visible = !canPrepare || _target.Items.Count > 0;
             bool local = _versions.Contains("2026");
-            _useHelper.Visible = Direct;
+            _offline.Visible = Direct;
+            _useHelper.Visible = Direct && !Offline;
             _useHelper.Enabled = local;
-            if (!local && !_useHelper.Checked) _useHelper.Checked = true;
+            if (Direct && !Offline && !local && !_useHelper.Checked) _useHelper.Checked = true;
             _browseHelper.Visible = _helperFolder.Visible = Remote;
             _start.Text = (_portable || Direct) ? "Конвертировать" : "Обновить копию";
             _start.Enabled = !_busy && _source.TextLength > 0 && _version.TextLength > 0 &&
@@ -319,6 +333,16 @@ namespace Company.EplAddin.ProjectConverter
             else if (_version.TextLength == 0)
             {
                 _mode.Text = _archive.Enabled ? "Версия источника не подтверждена." : "Чтение версии архива…";
+            }
+            else if (Offline)
+            {
+                _mode.ForeColor = Color.DarkRed;
+                _mode.Text = "Только на этом ПК. При расхождениях архив не выдаётся. Проверьте схемы и 3D.";
+                if (ProjectFiles.ProductVersion(_descriptor) != NativePxfWriter.SupportedVersion)
+                {
+                    _mode.Text = "Автономный режим проверен только для сборки " + NativePxfWriter.SupportedVersion + ".";
+                    _start.Enabled = false;
+                }
             }
             else if (Direct)
             {
@@ -365,6 +389,7 @@ namespace Company.EplAddin.ProjectConverter
             var request = new ConversionRequest
             {
                 CurrentProject = _currentProject, SourcePath = _source.Text, SourceVersion = _version.Text,
+                Offline = !prepare && Offline,
                 HelperFolder = !prepare && Remote ? _helperFolder.Text.Trim() : null,
                 Descriptor = _descriptor, TransferInput = _portable, PrepareTransfer = prepare,
                 TargetVersion = prepare ? _version.Text : _target.Text, Destination = _destination.Text.Trim()

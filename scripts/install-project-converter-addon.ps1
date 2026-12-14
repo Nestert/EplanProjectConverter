@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'project-converter-package.ps1')
 if (!$InstallFile) {
     $repoRoot = Split-Path -Parent $PSScriptRoot
-    $InstallFile = Join-Path $repoRoot "artifacts\project-converter\$EplanVersion\$Configuration\addon\Company.EplanProjectConverter\1.2.0\CFG\install.xml"
+    $InstallFile = Join-Path $repoRoot "artifacts\project-converter\$EplanVersion\$Configuration\addon\Company.EplanProjectConverter\1.3.0\CFG\install.xml"
 }
 $file = Get-Item -LiteralPath $InstallFile
 $root = $file.Directory.Parent.FullName
