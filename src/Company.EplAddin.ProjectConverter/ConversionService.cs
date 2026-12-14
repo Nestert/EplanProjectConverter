@@ -229,7 +229,7 @@ namespace Company.EplAddin.ProjectConverter
             if (!File.Exists(path))
             {
                 if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
-                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.12 и лицензию.");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.13 и лицензию.");
             }
             var reply = EplanProcessLauncher.Read<WorkerReply>(path);
             if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
@@ -244,6 +244,7 @@ namespace Company.EplAddin.ProjectConverter
             if (reply == null || reply.Id != _job.Id || reply.Version != version || reply.Phase != _job.Phase)
                 throw new InvalidOperationException("Ответ не соответствует заданию или версии EPLAN.");
             if (DirectHelper.NeedsReview(_root)) throw new IOException("Требуется диагностика.");
+            if (_request.Offline) _result.RoutePointIssues = reply.RoutePointIssues;
             if (reply.Differences != null) _result.Differences.AddRange(reply.Differences);
             if (!string.IsNullOrEmpty(reply.Error)) throw new InvalidOperationException(reply.Error);
             if ((_request.Direct || _request.Offline) && reply.InputHash != _job.InputHash)
@@ -315,6 +316,9 @@ namespace Company.EplAddin.ProjectConverter
                     " Возможны потери при обмене EPJ. Проверьте схемы и 3D." :
                 "Архив восстановлен в EPLAN " + _job.TargetVersion + ". Данные после восстановления совпадают с обновлённой копией.") +
                 " SHA-256 " + reply.ArchiveHash;
+            if (_request.Offline && reply.RoutePointIssues != null && reply.RoutePointIssues.Length > 0)
+                _result.Message += " Проверьте привязки точек 3D по HTML-отчёту. Концов без выбранной точки в API — " +
+                    reply.RoutePointIssues.Length + ".";
             if (_request.Offline && reply.MissingViewSources > 0)
                 _result.Message += " Внимание! В исходном архиве есть ссылки модельных видов на отсутствующие соединения (" +
                     reply.MissingViewSources + "). Ссылки сохранены. Проверьте модельные виды по списку листов в HTML-отчёте.";

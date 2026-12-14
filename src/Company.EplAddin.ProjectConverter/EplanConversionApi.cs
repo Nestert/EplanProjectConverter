@@ -113,11 +113,26 @@ namespace Company.EplAddin.ProjectConverter
             using (var finder = new DMObjectsFinder(project))
             {
                 var functions = finder.GetFunctions(null, true).Where(f => !f.IsTransient || !f.IsTemplate);
-                var connections = finder.GetConnections(null).Where(c => !c.IsTransient || !c.IsTemplate)
-                    .Select(EplanSnapshotReader.TransferConnection).ToArray();
+                var connections = new List<string>();
+                var feedthroughs = new List<string>();
+                foreach (var wire in finder.GetConnections(null))
+                {
+                    if (wire.IsTransient && wire.IsTemplate) continue;
+                    var key = EplanSnapshotReader.TransferConnection(wire);
+                    connections.Add(key);
+#if EPLAN2025 || EPLAN2026
+                    var properties = wire.Properties;
+                    var flag = properties.CONNECTION_HAS_FEEDTHROUGH;
+                    var devices = properties.CONNECTION_FEEDTHROUGH;
+                    var via = TransferSummary.FeedthroughKey(key, !flag.IsEmpty && flag.ToBool(),
+                        devices.IsEmpty ? null : devices.ToString());
+                    if (via != null) feedthroughs.Add(via);
+#endif
+                }
                 return new TransferSummary { Pages = Pages(project),
-                    Functions = ProjectSnapshot.PageIndex(functions.Select(f => f.Name)), Connections = connections.Length,
-                    ConnectionEnds = ProjectSnapshot.PageIndex(connections) };
+                    Functions = ProjectSnapshot.PageIndex(functions.Select(f => f.Name)), Connections = connections.Count,
+                    ConnectionEnds = ProjectSnapshot.PageIndex(connections),
+                    Feedthroughs = feedthroughs.Count == 0 ? null : ProjectSnapshot.PageIndex(feedthroughs) };
             }
         }
 
@@ -186,7 +201,7 @@ namespace Company.EplAddin.ProjectConverter
         private void ImportPackage(string zip, string hash)
         {
             string folder = Work("exchange");
-            _transferIndex = TransferPackage.Unpack(zip, folder, _job.SourceVersion, _job.ProjectName, hash);
+            _transferIndex = TransferPackage.Unpack(zip, folder, _job.SourceVersion, _job.ProjectName, hash, _job.TargetVersion);
             ImportExchange(folder);
         }
 
@@ -304,6 +319,7 @@ namespace Company.EplAddin.ProjectConverter
             Stage("Проверка проекта", delegate
             {
                 reference = Inspect(project);
+                if (_job.Phase == "offline") _reply.RoutePointIssues = reference.RoutePointIssues;
                 _reply.Differences.AddRange(SnapshotComparer.IncompleteSections(reference));
                 _reply.UpgradeVerified = _reply.Differences.Count == 0;
             });

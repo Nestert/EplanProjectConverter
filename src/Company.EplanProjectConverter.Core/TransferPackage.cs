@@ -118,15 +118,25 @@ namespace Company.EplanProjectConverter.Core
 
         public static string Unpack(string zipPath, string destination, string family, string name, string hash)
         {
+            return Unpack(zipPath, destination, family, name, hash, null);
+        }
+
+        public static string Unpack(string zipPath, string destination, string family, string name, string hash,
+            string targetVersion)
+        {
             if (ConversionCoordinator.Hash(zipPath) != hash)
                 throw new IOException("Контрольная сумма данных для передачи не совпала.");
             if (Directory.Exists(destination)) throw new IOException("Рабочая папка уже существует.");
             Directory.CreateDirectory(destination);
             long remaining = Limit;
+            string index = null;
             using (var zip = ZipFile.OpenRead(zipPath))
             {
                 if (zip.Entries.Count > 100000) throw new IOException("Слишком много файлов для передачи.");
-                foreach (var entry in zip.Entries)
+                // Validate the hash-checked descriptor before extracting a potentially multi-gigabyte EPJ.
+                if (zip.Entries.Count(e => e.FullName == "project.txt") != 1)
+                    throw new IOException("Ожидается одно описание проекта для передачи.");
+                foreach (var entry in zip.Entries.OrderByDescending(e => e.FullName == "project.txt"))
                 {
                     string key = entry.FullName;
                     if ((key != "project.epj" && key != "project.txt" &&
@@ -145,13 +155,18 @@ namespace Company.EplanProjectConverter.Core
                             throw new IOException("Вложение прочитано не полностью.");
                     }
                     remaining -= entry.Length;
+                    if (key == "project.txt")
+                    {
+                        var lines = File.ReadAllLines(target);
+                        if (lines.Length != 3 || lines[0] != family || lines[1] != name || string.IsNullOrEmpty(lines[2]))
+                            throw new InvalidOperationException("Данные для передачи относятся к другому проекту.");
+                        index = lines[2];
+                        TransferSummary.CheckTarget(index, targetVersion);
+                    }
                 }
             }
-            var lines = File.ReadAllLines(Path.Combine(destination, "project.txt"));
-            if (lines.Length != 3 || lines[0] != family || lines[1] != name || string.IsNullOrEmpty(lines[2]))
-                throw new InvalidOperationException("Данные для передачи относятся к другому проекту.");
             CheckEpj(Path.Combine(destination, "project.epj"), family);
-            return lines[2];
+            return index;
         }
     }
 }

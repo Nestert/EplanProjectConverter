@@ -21,6 +21,20 @@ namespace Company.EplanProjectConverter.Core
         internal readonly Dictionary<SnapshotSection, string> Errors = new Dictionary<SnapshotSection, string>();
         internal readonly List<string> Rows = new List<string>();
 
+        private readonly SortedSet<string> _localPoints = new SortedSet<string>(StringComparer.Ordinal);
+        private readonly SortedSet<string> _otherPoints = new SortedSet<string>(StringComparer.Ordinal);
+
+        public string[] RoutePointIssues { get { return _localPoints.Concat(_otherPoints).ToArray(); } }
+
+        public void UnresolvedRoutePoint(string connection, bool start, string device, bool local, int count)
+        {
+            string label = connection + " · " + (start ? "начало" : "конец") + " · " + device;
+            string text = label + (local ? " · локальных точек — " : " · точек изделия — ") + count;
+            // The finder can also return the same route through its schematic connection.
+            if ((local ? _localPoints : _otherPoints).Add(text))
+                Add("Привязка точки 3D", label, connection, start, device, local, count);
+        }
+
         public ProjectSnapshot()
         {
             foreach (var section in Sections) Errors.Add(section, "нет данных");

@@ -50,6 +50,7 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("No archive before second verification", Publish);
             tests.Run("Cancellation and incomplete work", Cancel);
             tests.Run("Safe diagnostic report", Report);
+            tests.Run("Unresolved route points retain side, device and local data", RoutePointReport);
             tests.Run("Source view warnings by page, including repeated IDs", NativeRecordTests.SourceViewReport);
             tests.Run("Archive metadata", Formats);
             tests.Run("Restore missing attachments, reject conflicts", Attachments);
@@ -90,6 +91,7 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Import embedded EPJ in the current EPLAN 2023 command", LocalTransfer);
             tests.Run("Transfer details must match the package fingerprint", TransferDetails);
             tests.Run("Transfer detects changed endpoints without relying on counts", TransferEnds);
+            tests.Run("Transfer preserves mechanical feedthroughs on the correct connections", TransferFeedthroughs);
             tests.Run("Offline job runs in 2023 alone", Offline);
             tests.Run("Destination workspace belongs to an explicit local offline request", WorkspaceRoute);
             tests.Run("Offline workspace claims a new private directory, never an existing project", WorkspaceDirectory);
@@ -445,6 +447,45 @@ namespace Company.EplanProjectConverter.Tests
             Assert.True(json.Deserialize<WorkerReply>("{\"Phase\":\"export\"}").ExportSummary == null, "Old exporter");
         }
 
+        private static void TransferFeedthroughs()
+        {
+            string a = ProjectSnapshot.Digest("2D", "X1", "X2");
+            string b = ProjectSnapshot.Digest("3D", "X1", "X2");
+            var plain = new TransferSummary { Pages = "P", Functions = "F", Connections = 2,
+                ConnectionEnds = ProjectSnapshot.PageIndex(new[] { a, b }) };
+            string c2 = plain.Fingerprint();
+            string legacy = ProjectSnapshot.Digest("P", "F", 2);
+            Assert.Equal("C2:" + legacy + ":" + plain.ConnectionEnds, c2, "No change without feedthroughs");
+            string expected = "C3:" + legacy + ":" + plain.ConnectionEnds + ":" +
+                ProjectSnapshot.PageIndex(new[] { ProjectSnapshot.Digest(a, "TA1"), ProjectSnapshot.Digest(b, "TA2") });
+            Assert.True(plain.Compare(expected, null).Single().Contains("проход"), "Missing feedthrough despite equal ends");
+            Assert.True(TransferSummary.FeedthroughKey(a, false, "") == null, "No feedthrough");
+            Reject(() => TransferSummary.FeedthroughKey(a, true, null));
+            Reject(() => TransferSummary.FeedthroughKey(a, false, "TA1"));
+            string first = TransferSummary.FeedthroughKey(a, true, "TA1");
+            string second = TransferSummary.FeedthroughKey(b, true, "TA2");
+            var source = new TransferSummary { Pages = "P", Functions = "F", Connections = 2,
+                ConnectionEnds = plain.ConnectionEnds, Feedthroughs = ProjectSnapshot.PageIndex(new[] { second, first }) };
+            Assert.Equal(expected, source.Fingerprint(), "Order independent C3 index");
+            Assert.Equal(0, source.Compare(expected, null).Count, "Source and restore agree");
+            Assert.True(source.Compare(c2, null).Count > 0 && source.Compare(legacy, null).Count > 0, "No downgrade in verification");
+            TransferSummary.CheckTarget(c2, "2023");
+            TransferSummary.CheckTarget(legacy, "2023");
+            TransferSummary.CheckTarget(expected, "2025");
+            TransferSummary.CheckTarget(expected, "2026");
+            Reject(() => TransferSummary.CheckTarget(expected, "2023"));
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var actual = json.Deserialize<WorkerReply>(json.Serialize(new WorkerReply { ExportSummary = source })).ExportSummary;
+            Assert.Equal(expected, actual.Fingerprint(), "Worker roundtrip");
+            actual.Feedthroughs = ProjectSnapshot.PageIndex(new[] { TransferSummary.FeedthroughKey(b, true, "TA1"),
+                TransferSummary.FeedthroughKey(a, true, "TA2") });
+            Assert.True(actual.Compare(expected, actual).Count > 0, "Swapped devices, forged summary");
+            actual.Feedthroughs = ProjectSnapshot.PageIndex(new[] { first, first });
+            Assert.True(actual.Compare(expected, null).Count > 0, "Duplicate instead of second connection");
+            actual.ConnectionEnds = null;
+            Reject(() => actual.Fingerprint());
+        }
+
         private static void TransferEnds()
         {
             string a = ProjectSnapshot.Digest("X1", 2, "X2", 2, 10);
@@ -570,6 +611,26 @@ namespace Company.EplanProjectConverter.Tests
                 TransferPackage.Create(v2, project, epj, "2026", "Trial", extended.Fingerprint());
                 string index = TransferPackage.Unpack(v2, target + "4", "2026", "Trial", ConversionCoordinator.Hash(v2));
                 Assert.Equal(0, extended.Compare(index, null).Count, "No separate summary in prepared archive");
+                string v3 = Path.Combine(folder, "feedthroughs.zip");
+                extended.Feedthroughs = ProjectSnapshot.PageIndex(new[] { TransferSummary.FeedthroughKey("a", true, "TA1") });
+                TransferPackage.Create(v3, project, epj, "2026", "Trial", extended.Fingerprint());
+                string routes = TransferPackage.Unpack(v3, target + "5", "2026", "Trial", ConversionCoordinator.Hash(v3));
+                Assert.Equal(0, extended.Compare(routes, null).Count, "Prepared archive with mechanical feedthroughs");
+                using (var archive = System.IO.Compression.ZipFile.Open(v3, System.IO.Compression.ZipArchiveMode.Update))
+                {
+                    archive.GetEntry("project.txt").Delete();
+                    using (var writer = new StreamWriter(archive.CreateEntry("project.txt").Open()))
+                        writer.WriteLine("2026\nTrial\n" + routes);
+                }
+                Reject(() => TransferPackage.Unpack(v3, target + "6", "2026", "Trial", ConversionCoordinator.Hash(v3), "2023"));
+                Assert.True(!File.Exists(Path.Combine(target + "6", "project.epj")), "Check the index before extracting the EPJ");
+                Assert.Equal(index, TransferPackage.Unpack(v2, target + "7", "2026", "Trial", ConversionCoordinator.Hash(v2), "2023"),
+                    "No early rejection of an ordinary transfer");
+                using (var archive = System.IO.Compression.ZipFile.Open(v3, System.IO.Compression.ZipArchiveMode.Update))
+                    archive.CreateEntry("project.txt");
+                Reject(() => TransferPackage.Unpack(v3, target + "8", "2026", "Trial", ConversionCoordinator.Hash(v3), "2025"));
+                Assert.True(!File.Exists(Path.Combine(target + "8", "project.epj")), "Duplicate descriptor");
+                extended.Feedthroughs = null;
                 extended.ConnectionEnds = ProjectSnapshot.PageIndex(new[] { "a", "a" });
                 Assert.True(extended.Compare(index, null).Count > 0, "Endpoint change in prepared archive");
                 Reject(delegate { TransferPackage.Unpack(zip, target+"1", "2026", "Trial", "bad"); });
@@ -608,6 +669,27 @@ namespace Company.EplanProjectConverter.Tests
                 Assert.Equal("different", File.ReadAllText(file), "Overwrote conflict");
             }
             finally { Directory.Delete(folder, true); }
+        }
+
+        private static void RoutePointReport()
+        {
+            var request = new ConversionRequest { SourceVersion = "2026", TargetVersion = "2023", Offline = true };
+            var result = new ConversionResult();
+            var plain = ConversionReport.Html(request, result);
+            Assert.True(!plain.Contains("Привязки точек 3D"), "No false alert");
+            var snapshot = new ProjectSnapshot();
+            snapshot.UnresolvedRoutePoint("166/1", false, "X<1>", false, 6);
+            snapshot.UnresolvedRoutePoint("166/1", false, "X<1>", false, 6);
+            snapshot.UnresolvedRoutePoint("166/1", true, "X&2", true, 1);
+            snapshot.UnresolvedRoutePoint("166/2", true, "X&2", true, 1);
+            result.RoutePointIssues = snapshot.RoutePointIssues;
+            Assert.Equal(3, result.RoutePointIssues.Length, "One per directed end, including nested route reads");
+            Assert.True(result.RoutePointIssues[0].Contains("X&2"), "Local points first");
+            var html = ConversionReport.Html(request, result);
+            Assert.True(html.Contains("Привязки точек 3D") && html.Contains("X&lt;1&gt;") && html.Contains("X&amp;2")
+                && html.Contains("начало") && html.Contains("конец") && html.Contains("166/2"), "Actionable escaped details");
+            request.Offline = false;
+            Assert.True(!ConversionReport.Html(request, result).Contains("Привязки точек 3D"), "Only for native validation");
         }
 
         private static void Report()

@@ -69,6 +69,7 @@ namespace Company.EplanProjectConverter.Core
         public string ArchivePath { get; set; }
         public string ReportPath { get; set; }
         public ViewSourceIssue[] ViewIssues { get; set; }
+        public string[] RoutePointIssues { get; set; }
         public List<string> Differences { get; set; }
     }
 
@@ -123,6 +124,7 @@ namespace Company.EplanProjectConverter.Core
     {
         public TransferSummary ExportSummary { get; set; }
         public int MissingViewSources { get; set; }
+        public string[] RoutePointIssues { get; set; }
         public string InputHash { get; set; }
         public string PayloadHash { get; set; }
         public string Id { get; set; }
@@ -144,13 +146,34 @@ namespace Company.EplanProjectConverter.Core
         public string Functions { get; set; }
         public int Connections { get; set; }
         public string ConnectionEnds { get; set; }
+        public string Feedthroughs { get; set; }
+
+        private const string FeedthroughPrefix = "C3:";
+
+        public static string FeedthroughKey(string connection, bool present, string devices)
+        {
+            bool hasDevices = !string.IsNullOrWhiteSpace(devices);
+            if (present != hasDevices)
+                throw new System.InvalidOperationException("Не удалось проверить устройства механического прохода соединения.");
+            return present ? ProjectSnapshot.Digest(connection, devices) : null;
+        }
+
+        public static void CheckTarget(string index, string target)
+        {
+            if (target == "2023" && index != null && index.StartsWith(FeedthroughPrefix, System.StringComparison.Ordinal))
+                throw new System.InvalidOperationException("В проекте есть механические проходы соединений. " +
+                    "В EPLAN 2023 нельзя подтвердить их сохранность. Проверьте проходы в исходном проекте (свойства 31164 и 31165).");
+        }
 
         // The third line of project.txt is covered by the package SHA-256.
-        // An older importer will reject C2 instead of reporting a count-only match.
+        // Keep C2 unchanged for ordinary connections. Older readers reject C3 on comparison.
         public string Fingerprint()
         {
             string legacy = LegacyFingerprint();
-            return ConnectionEnds == null ? legacy : "C2:" + legacy + ":" + ConnectionEnds;
+            if (Feedthroughs == null) return ConnectionEnds == null ? legacy : "C2:" + legacy + ":" + ConnectionEnds;
+            if (string.IsNullOrEmpty(ConnectionEnds) || Feedthroughs.Length == 0)
+                throw new System.InvalidOperationException("Неполные данные механических проходов.");
+            return FeedthroughPrefix + legacy + ":" + ConnectionEnds + ":" + Feedthroughs;
         }
 
         private string LegacyFingerprint()
@@ -161,11 +184,23 @@ namespace Company.EplanProjectConverter.Core
         public List<string> Compare(string expected, TransferSummary source)
         {
             var differences = new List<string>();
-            if (Fingerprint() == expected || LegacyFingerprint() == expected) return differences;
+            if (Fingerprint() == expected) return differences;
+            string legacy = LegacyFingerprint();
             const string endpoints = "Изменились соединения, их определения или выводы.";
-            if (expected != null && expected.StartsWith("C2:" + LegacyFingerprint() + ":", System.StringComparison.Ordinal))
+            const string routes = "Не подтверждено совпадение механических проходов и связанных с ними устройств.";
+            if (expected == legacy)
             {
-                differences.Add(endpoints);
+                if (Feedthroughs != null) differences.Add(routes);
+                return differences;
+            }
+            bool hasRoutes = expected != null && expected.StartsWith(FeedthroughPrefix, System.StringComparison.Ordinal);
+            string prefix = (hasRoutes ? FeedthroughPrefix : "C2:") + legacy + ":";
+            if (expected != null && expected.StartsWith(prefix, System.StringComparison.Ordinal))
+            {
+                bool sameEnds = hasRoutes
+                    ? expected.StartsWith(prefix + ConnectionEnds + ":", System.StringComparison.Ordinal)
+                    : expected == prefix + ConnectionEnds;
+                differences.Add(sameEnds && (hasRoutes || Feedthroughs != null) ? routes : endpoints);
                 return differences;
             }
             if (source == null || source.Fingerprint() != expected)
@@ -178,6 +213,7 @@ namespace Company.EplanProjectConverter.Core
                     differences.Add("Соединения — " + source.Connections + " → " + Connections);
                 else if (source.ConnectionEnds != null && ConnectionEnds != source.ConnectionEnds)
                     differences.Add(endpoints);
+                if (Feedthroughs != source.Feedthroughs) differences.Add(routes);
             }
             return differences;
         }

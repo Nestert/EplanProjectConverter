@@ -125,12 +125,30 @@ namespace Company.EplAddin.ProjectConverter
                 wire.RepresentationType, wire.KindOfWire, definition == null ? null : (object)definition.Id);
         }
 
-        private static string RouteEnds(Connection3D route)
+#if EPLAN2023
+        private static void CheckRoutePoint(ProjectSnapshot snapshot, Connection3D route, bool start, Function3D placement)
+        {
+            if (placement == null) return;
+            var positions = placement.ConnectionPointPositions;
+            if (positions == null || positions.Length == 0) return;
+            snapshot.UnresolvedRoutePoint(route.TypeIdentifier + "/" + route.ObjectIdentifier, start,
+                placement.Name, placement.AreConnectionPointPositionsLocal, positions.Length);
+        }
+#endif
+
+        private static string RouteEnds(Connection3D route, ProjectSnapshot review = null)
         {
             var start = route.StartObject;
             var end = route.EndObject;
             var first = route.StartConnectionPointPosition;
             var last = route.EndConnectionPointPosition;
+#if EPLAN2023
+            if (review != null)
+            {
+                if (first == null) CheckRoutePoint(review, route, true, start);
+                if (last == null) CheckRoutePoint(review, route, false, end);
+            }
+#endif
             return ProjectSnapshot.Digest(first == null ? null : (object)first.Index, last == null ? null : (object)last.Index,
                 first == null ? null : first.Name, last == null ? null : last.Name,
                 start == null ? null : start.Name, end == null ? null : end.Name);
@@ -484,7 +502,8 @@ namespace Company.EplAddin.ProjectConverter
 
             private void ReadRoute(Connection3D route, string label, string key)
             {
-                var data = new List<object> { key, route.IsRouted, route.RoutingType, RouteEnds(route) };
+                var data = new List<object> { key, route.IsRouted, route.RoutingType,
+                    RouteEnds(route, _archive == null ? null : Result) };
                 if (route.IsRouted)
                     foreach (var point in route.RoutePoints)
                         data.AddRange(new object[] { point.X, point.Y, point.Z });

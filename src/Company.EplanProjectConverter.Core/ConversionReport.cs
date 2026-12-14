@@ -53,6 +53,18 @@ namespace Company.EplanProjectConverter.Core
                     html.Append("<li>").Append(WebUtility.HtmlEncode(line)).Append("</li>");
                 html.Append("</ul>");
             }
+            if (request.Offline && result.RoutePointIssues != null && result.RoutePointIssues.Length > 0)
+            {
+                html.Append("<h2>Привязки точек 3D</h2><p>Концов соединений для проверки — ")
+                    .Append(result.RoutePointIssues.Length)
+                    .Append(". У размещения есть точки подключения, но API EPLAN 2023 не возвращает выбранную точку соединения. ")
+                    .Append("Такое возможно и в исходной модели. Сравните указанные концы с оригиналом перед трассировкой.</p>");
+                if (result.RoutePointIssues.Length > 500) html.Append("<p>Показаны первые 500. Локальные точки идут первыми.</p>");
+                html.Append("<ul>");
+                foreach (var issue in result.RoutePointIssues.Take(500))
+                    html.Append("<li>").Append(WebUtility.HtmlEncode(issue)).Append("</li>");
+                html.Append("</ul>");
+            }
             if (request.Offline) SourceViews(html, result.ViewIssues);
             return html.Append("</body></html>").ToString();
         }
