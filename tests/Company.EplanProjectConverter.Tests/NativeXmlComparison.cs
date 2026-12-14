@@ -129,8 +129,9 @@ namespace Company.EplanProjectConverter.Tests
                 var layers = sample.Layers.GetEnumerator();
                 var layerIds = new System.Collections.Generic.HashSet<string>();
                 int completePages = 0;
-                var items = sample.Pages.Concat(sample.Connections.Where(c => !c.RequiresModelCheck)
-                    .Select(c => c.Fields)).ToDictionary(p => (string)p.Attribute("A1"));
+                var items = sample.Pages.Concat(sample.Connections.Select(c => c.ExchangeElement())
+                    .Where(c => c != null)).ToDictionary(p => (string)p.Attribute("A1"));
+                int exportedLinks = items.Count - sample.Pages.Length;
                 var blocks = sample.Blocks.ToDictionary(b => "5/" + b.Id);
                 int blockAttributes = 0, checkedParents = 0;
                 int geometryAttributes = 0, images = 0;
@@ -279,7 +280,7 @@ namespace Company.EplanProjectConverter.Tests
                             continue;
                         }
                         bool geometryRoot = (xml.Name == "O161" || xml.Name == "O229") && geometry.ContainsKey(xml.GetAttribute("A1"));
-                        if (!geometryRoot && xml.Name != "O51" && xml.Name != "O21" && !objectTags.Contains(xml.Name) && xml.Name != "O4" && xml.Name != "O166" && xml.Name != "O233") continue;
+                        if (!geometryRoot && xml.Name != "O51" && xml.Name != "O21" && !objectTags.Contains(xml.Name) && xml.Name != "O4" && xml.Name != "O166" && xml.Name != "O233" && xml.Name != "O18") continue;
                         // Master data can reuse a placement key. Match within the project pages only.
                         if (placementTags.Contains(xml.Name) && xml.Name != "O255") continue;
                         XElement expected;
@@ -301,7 +302,7 @@ namespace Company.EplanProjectConverter.Tests
                             bool isBlock = element.Name == "O5" && expected.Name == "O4";
                             bool isGeometry = (element.Name == "O161" || element.Name == "O229") && geometry.ContainsKey(key);
                             bool isRecord = isGeometry || isBlock || objectTags.Contains(element.Name.LocalName);
-                            if (!isRecord && element.Name != "O4" && element.Name != "O166" && element.Name != "O233") continue;
+                            if (!isRecord && element.Name != "O4" && element.Name != "O166" && element.Name != "O233" && element.Name != "O18") continue;
                             NativeObject record = isGeometry ? geometry[key] : isBlock ? NativeObject.Decode(blocks[key]) : isRecord ? records[key] : null;
                             if (record != null && record.Owner != null && element != expected)
                             {
@@ -406,7 +407,7 @@ namespace Company.EplanProjectConverter.Tests
                 Console.WriteLine("Page records {0}, attributes {1}, direct child objects/files counted separately {2}",
                     sample.Pages.Length, pageAttributes, separate);
                 Console.WriteLine("Connection records {0}, attributes {1}, O18 pending model check {2}",
-                    sample.Connections.Length - pending, linkAttributes, pending);
+                    exportedLinks, linkAttributes, pending);
                 Console.WriteLine("Function records {0}, attributes {1}, streams {2}, export timestamps excluded {3}",
                     sample.Functions.Length, functionAttributes, streams, missingTimes);
                 Console.WriteLine("Placeholder texts {0}, property views {1}, attributes {2}",

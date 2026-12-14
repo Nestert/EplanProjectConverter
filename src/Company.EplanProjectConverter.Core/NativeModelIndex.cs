@@ -298,7 +298,20 @@ namespace Company.EplanProjectConverter.Core
                 Identity(node, "A145", "A1261", "A1262", "A1263", "A1381", "A1382", "A1383"),
                 PinText(node, "A185"), PinText(node, "A186"),
                 Structure(node.Element("P144")), Structure(node.Element("P150")),
-                Identity(node.Element("P11"), "P20012", "P20013", "P20014", "P20030", "P20034"));
+                Identity(node.Element("P11"), "P20012", "P20013", "P20014", "P20030", "P20034"),
+                EmbeddedCores(node));
+        }
+
+        // Embedded cores belong to their cable and are absent from the connection table.
+        // Keep order and multiplicity even when several cores share both endpoints.
+        private static string EmbeddedCores(XElement node)
+        {
+            if (node.Element("S18x5") == null) return null;
+            return ProjectSnapshot.Digest(node.Elements("S18x5").Select(core => ProjectSnapshot.Digest(
+                Identity(core, "A4", "R7", "A201", "R203", "A204", "A205", "R206", "A207", "A208",
+                    "A1381", "A1382", "A1383"),
+                Identity(core.Element("P11"), "P31079_1", "P31079_2"),
+                ProjectSnapshot.Digest(WireValues(core)))).ToArray());
         }
 
         // 2023 omits an empty pin text. Do not collapse whitespace or separators between pins.

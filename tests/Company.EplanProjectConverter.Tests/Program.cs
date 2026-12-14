@@ -4,6 +4,9 @@ using System.Linq;
 using System.Collections.Generic;
 using Company.EplanProjectConverter.Core;
 using Company.EplanProjectBackup.Tests;
+#if !CONVERTER_PROBE
+using Company.EplAddin.ProjectConverter;
+#endif
 
 namespace Company.EplanProjectConverter.Tests
 {
@@ -70,6 +73,7 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Native model multiplicity", NativeRecordTests.ModelIndex);
             tests.Run("View part preserves existing and unresolved connection references", NativeRecordTests.ViewSource);
             tests.Run("Native connection endpoints", NativeRecordTests.Connections);
+            tests.Run("Export a standalone shield once, keep generated shields implicit", NativeRecordTests.StandaloneShield);
             tests.Run("Retain cable assignment and wire data on connected paths", NativeRecordTests.WireProperties);
             tests.Run("Ordered route points and segments survive import", NativeRecordTests.RoutingPath);
             tests.Run("Explain jumper changes only for uniquely paired connections", NativeRecordTests.JumperChanges);
@@ -80,6 +84,7 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Native object records and compressed continuations", NativeRecordTests.Run);
             tests.Run("Ordinary 2026 backup from 2023", Direct);
             tests.Run("Offline job runs in 2023 alone", Offline);
+            tests.Run("Prepared import is bound to one synchronous action on the same thread", LocalAction);
             tests.Run("Offline preparation rejects wrong phases, tampering and cancellation", Preparation);
             tests.Run("Offline staging stops during copy and never overwrites a job", CopyCancellation);
             tests.Run("Offline staging binds the selected descriptor to the copied archive", ChangedDescriptor);
@@ -104,6 +109,37 @@ namespace Company.EplanProjectConverter.Tests
             Assert.True(!ConversionCoordinator.Supports(null, "2023"), "Unknown source");
         }
 
+#if !CONVERTER_PROBE
+        private static void LocalAction()
+        {
+            int runs = 0;
+            var answer = new WorkerReply();
+            Func<WorkerReply> import = delegate { runs++; return answer; };
+            string stale = null;
+            Reject(() => OfflineAction.Dispatch(import,
+                token => { stale = token; return true; }));
+            Reject(() => OfflineAction.Dispatch(import, token => false));
+            var result = OfflineAction.Dispatch(import, token =>
+            {
+                Assert.True(!OfflineAction.Invoke(stale), "Expired token");
+                Assert.True(!OfflineAction.Invoke(null), "Missing token");
+                bool accepted = true;
+                var thread = new System.Threading.Thread(() =>
+                    { accepted = OfflineAction.Invoke(token); });
+                thread.Start();
+                thread.Join();
+                Assert.True(!accepted, "Reject off-thread call");
+                Reject(() => OfflineAction.Dispatch(import, nested => true));
+                Assert.True(OfflineAction.Invoke(token), "Registered action");
+                Assert.True(!OfflineAction.Invoke(token), "Already used");
+                return true;
+            });
+            Assert.Equal(1, runs, "Import once");
+            Assert.True(object.ReferenceEquals(answer, result), "Return verified reply");
+            Assert.True(!OfflineAction.Invoke(stale), "No pending import");
+        }
+
+#endif
         private static void Reject(Action action)
         {
             try { action(); }

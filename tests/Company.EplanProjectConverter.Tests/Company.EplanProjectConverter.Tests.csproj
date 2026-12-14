@@ -52,6 +52,7 @@
     <Compile Include="NativeRecordTests.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="SnapshotTests.cs" />
+    <Compile Include="..\..\src\Company.EplAddin.ProjectConverter\OfflineAction.cs"><Link>OfflineAction.cs</Link></Compile>
     <Compile Include="..\Company.EplanProjectBackup.Tests\TestFramework.cs"><Link>TestFramework.cs</Link></Compile>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

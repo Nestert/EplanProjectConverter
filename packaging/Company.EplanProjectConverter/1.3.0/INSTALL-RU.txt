@@ -1,4 +1,4 @@
-﻿Конвертация проекта EPLAN · 1.3.0-preview.7
+﻿Конвертация проекта EPLAN · 1.3.0-preview.8
 EPLAN Electric P8 @EPLAN_VERSION@.x, x64 · @CONFIGURATION@
 
 Для обновления архива .zw1 достаточно плагина в целевой версии EPLAN.
@@ -60,6 +60,20 @@ EPLAN Electric P8 @EPLAN_VERSION@.x, x64 · @CONFIGURATION@
 
 Для удаления закройте EPLAN, запустите UNINSTALL.cmd из того же каталога
 и перезапустите EPLAN. Удалять файлы можно только после снятия регистрации.
+
+В пакете 2023 можно проверить результат через «Сценарии → Выполнить».
+Выберите TOOLS\inspect-project-converter-registration.cs через 15 секунд после запуска.
+Откройте последний файл %LocalAppData%\Company\EplanProjectConverter\logs\registration-*.txt.
+После установки ожидаются Modules=2, Buttons=1, AddIn, Open и Worker в состоянии present.
+После снятия регистрации ожидаются Modules=0, Buttons=0 и три значения absent.
+
+Если ВСЕ три записи остались present после UNINSTALL.cmd и перезапуска,
+для EPLAN 2023.0.3.19351 закройте EPLAN и запустите REPAIR-UNINSTALL.cmd
+из исходной папки установленной пробной версии. Подтвердите путь клавишей Y.
+Средство проверит обе DLL и сохранит копии трёх записей в
+%LocalAppData%\Company\EplanProjectConverter\uninstall. Дождитесь результата.
+Перезапустите EPLAN и повторите диагностику. При STOP, несовпадении папки
+или неполном результате сохраните журнал и пакет для разбора.
 
 Для нестандартного пути или выбора конкретного обновления откройте
 PowerShell в каталоге с INSTALL.cmd и выполните одну команду, указав

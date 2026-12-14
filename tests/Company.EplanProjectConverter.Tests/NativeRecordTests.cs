@@ -536,6 +536,7 @@ namespace Company.EplanProjectConverter.Tests
             bytes[314] = bytes[315] = 255;
             byte[] fields = { 97, 234, 17, 0, 21, 0, 0, 0, 23, 235, 61, 0, 133, 238, 1, 255, 255,
                 128, 3, 185, 8, 0, 0, 0, 2, 0, 0, 0, 49, 0, 50, 0,
+                79, 239, 255,
                 107, 234, 45, 78, 0, 0, 75, 0, 255, 255 };
             fields.CopyTo(bytes, 316);
             var reader = new NativeRecordReader(new byte[1], new byte[1]);
@@ -547,6 +548,7 @@ namespace Company.EplanProjectConverter.Tests
             Assert.Equal(2, function.Fields[1].Values.Length, "Contact array");
             var xml = NativeObjectPxf.Encode(function);
             Assert.Equal("1;2", (string)xml.Attribute("A185"), "Contact labels");
+            Assert.Equal("-1", (string)xml.Attribute("A1263"), "Signed function field 1263");
             Assert.Equal("1", (string)xml.Element("S61x183").Attribute("A1061"), "Nested attribute");
             Assert.Equal("K", (string)xml.Element("P11").Attribute("P20013"), "Property output");
             Assert.True(xml.Element("Stream") == null, "Unexpected geometry");
@@ -625,6 +627,17 @@ namespace Company.EplanProjectConverter.Tests
             Assert.Equal("17/10", (string)wire.Attribute("R203"), "Core source");
             Assert.Equal("17/11", (string)wire.Attribute("R206"), "Core target");
             Assert.Equal("19", (string)wire.Attribute("A212"), "Core field width");
+            Assert.Equal("1", (string)wire.Attribute("A148"), "Embedded wire class");
+            Assert.Equal("64", (string)wire.Attribute("A405"), "Wire display flags");
+            Assert.Equal("-1", (string)wire.Attribute("A4018"), "Wire default");
+            foreach (var number in Enumerable.Range(971, 8).Concat(Enumerable.Range(2131, 22)))
+                Assert.Equal("", (string)wire.Attribute("A" + number), "Empty wire field " + number);
+            var before = NativeModelIndex.FunctionKey(NativeObject.Decode(record));
+            row[348] = 12;
+            var changed = NativeObject.Decode(reader.Read("Function", index, row).Single());
+            Assert.Equal("17/12", (string)NativeObjectPxf.Encode(changed).Element("S18x5").Attribute("R203"),
+                "Only the source of the embedded core changed");
+            Assert.True(before != NativeModelIndex.FunctionKey(changed), "A moved embedded core must block delivery");
         }
 
         public static void NetworkMembership()
@@ -814,6 +827,64 @@ namespace Company.EplanProjectConverter.Tests
             var sameViaPin = TestLink(6, 30, 0, 10, 2, 0);
             Assert.True(!NativeModelIndex.ConnectionChanges(new[] { old }, new[] { first, sameViaPin })
                 .Any(s => s.Contains("разделено")), "A branch on one pin is not a split");
+        }
+
+        public static void StandaloneShield()
+        {
+            var index = new byte[64];
+            index[0] = 0xfe;
+            index[1] = 0x53;
+            index[13] = 3;
+            index[14] = 195;
+            index[36] = 1;
+            var bytes = new byte[968];
+            bytes[3] = 7;
+            bytes[5] = 18;
+            bytes[963] = 10;
+            bytes[361] = bytes[362] = 255;
+            var missing = new byte[] { 255, 255, 127, 255, 255, 255, 0, 0 };
+            missing.CopyTo(bytes, 33);
+            missing.CopyTo(bytes, 41);
+            new byte[] { 97, 234, 18, 0, 7, 0, 0, 0, 52, 235, 0 }.CopyTo(bytes, 363);
+            var reader = new NativeRecordReader(new byte[1], new byte[1]);
+            var shield = NativeConnection.Decode(reader.Read("Connection", index, bytes).Single());
+            var node = shield.Fields;
+            node.SetAttributeValue("A201", "2");
+            node.SetAttributeValue("A216", "562");
+            node.SetAttributeValue("A221", "0;0|0;0");
+            node.SetAttributeValue("A1381", "4");
+            node.SetAttributeValue("A1382", "1");
+            node.SetAttributeValue("A1383", "4");
+            node.Add(new XElement("P11", new XAttribute("P31004", "S2"), new XAttribute("P31006", "7"),
+                new XAttribute("P31142", "1")));
+            node.Add(new XElement("P150", new XAttribute("P20013", "W"), new XAttribute("P20014", "8")));
+            var key = NativeModelIndex.ConnectionKey(shield);
+            var output = shield.ExchangeElement();
+            Assert.True(output != null && output.Name == "O18" && shield.RequiresModelCheck, "Explicit O18 still checked");
+            Assert.Equal("S2", (string)output.Element("P11").Attribute("P31004"), "Use the original core code");
+            Assert.Equal("8", (string)output.Element("P150").Attribute("P20014"), "Cable identity");
+            Assert.Equal("1", (string)output.Attribute("A219"), "Standalone default");
+            Assert.Equal("0", (string)output.Attribute("A205"), "Unresolved endpoint");
+            Assert.Equal(key, NativeModelIndex.ConnectionKey(shield), "PXF defaults stay out of source index");
+            var connected = TestLink(4, 1, 0, 2, 0, 0);
+            foreach (var field in node.Attributes().Where(a => a.Name != "A1"))
+                connected.Fields.SetAttributeValue(field.Name, field.Value);
+            connected.Fields.Add(node.Elements());
+            Assert.True(connected.ExchangeElement() == null, "A shield with endpoints is not standalone");
+            node.Element("P11").SetAttributeValue("P31006", "0");
+            Assert.True(shield.ExchangeElement() == null, "An ordinary core is not a shield");
+            node.Element("P11").SetAttributeValue("P31006", "7");
+            node.SetAttributeValue("A220", "1");
+            Assert.True(shield.ExchangeElement() == null, "Never duplicate an automatic shield");
+            node.SetAttributeValue("A220", null);
+            node.SetAttributeValue("A212", null);
+            Assert.True(shield.ExchangeElement() == null, "Require explicit zero");
+            node.SetAttributeValue("A212", "0");
+            node.Element("P150").SetAttributeValue("P20013", "");
+            Assert.True(shield.ExchangeElement() == null, "Require a named cable");
+            node.Element("P150").Remove();
+            Assert.True(shield.ExchangeElement() == null, "Do not invent a cable");
+            Assert.True(TestLink(4, 1, 0, 2, 0, 0).ExchangeElement() == null, "Keep derived links implicit");
         }
 
         public static void Connections()

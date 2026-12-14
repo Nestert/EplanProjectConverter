@@ -32,13 +32,9 @@ namespace Company.EplanProjectConverter.Core
             var item = new XElement("O" + record.Kind, new XAttribute("Build", record.Build),
                 new XAttribute("A1", record.Kind + "/" + record.Id));
             NativeFields.Defaults(item, 0, 204, 207);
-            // O18 is kept for topology verification only. No defaults inferred from other kinds.
+            // Index O18 without PXF defaults, even when it needs an explicit exchange record.
             if (record.Kind == 18) return item;
-            NativeFields.Defaults(item, 0, 3, 13, 14, 220, 406, 407, 4006, 4049);
-            NativeFields.Defaults(item, 1, 404);
-            NativeFields.Defaults(item, 64, 405);
-            NativeFields.Defaults(item, -1, 4018);
-            NativeFields.Defaults(item, "", 4029);
+            ExchangeDefaults(item);
             if (record.Kind == 166)
             {
                 NativeFields.Defaults(item, -1, 690);
@@ -47,6 +43,40 @@ namespace Company.EplanProjectConverter.Core
                 NativeFields.Defaults(item, 25215358, 2553);
                 NativeFields.Defaults(item, "-1/-1/-1", 4065, 4066);
             }
+            return item;
+        }
+
+        internal static void ExchangeDefaults(XElement item)
+        {
+            NativeFields.Defaults(item, 0, 3, 13, 14, 220, 406, 407, 4006, 4049);
+            NativeFields.Defaults(item, 1, 404);
+            NativeFields.Defaults(item, 64, 405);
+            NativeFields.Defaults(item, -1, 4018);
+            NativeFields.Defaults(item, "", 4029);
+        }
+
+        public XElement ExchangeElement()
+        {
+            if (!RequiresModelCheck) return Fields;
+            // Most O18 records are regenerated. The native export also includes a
+            // standalone, unconnected cable shield with explicit A212=0. Generated
+            // shields have A220=1 and no A212. Neither a null pin nor a color suffices.
+            var wire = Fields.Element("P11");
+            var cable = Fields.Element("P150");
+            if (Source != null || Target != null || SourcePoint != 0 || TargetPoint != 0 ||
+                (string)Fields.Attribute("A212") != "0" || Fields.Attribute("A220") != null ||
+                (string)Fields.Attribute("A201") != "2" || (string)Fields.Attribute("A1381") != "4" ||
+                (string)Fields.Attribute("A1382") != "1" || (string)Fields.Attribute("A1383") != "4" ||
+                wire == null || (string)wire.Attribute("P31142") != "1" ||
+                (string)wire.Attribute("P31006") != "7" || string.IsNullOrWhiteSpace((string)wire.Attribute("P31004")) ||
+                cable == null || string.IsNullOrWhiteSpace((string)cable.Attribute("P20013"))) return null;
+            var item = new XElement(Fields.Name);
+            ExchangeDefaults(item);
+            NativeFields.Defaults(item, 1, 148, 219);
+            NativeFields.Defaults(item, 0, 205, 208);
+            NativeFields.Defaults(item, "", 4003, 4004);
+            foreach (var field in Fields.Attributes()) item.SetAttributeValue(field.Name, field.Value);
+            item.Add(Fields.Elements());
             return item;
         }
 

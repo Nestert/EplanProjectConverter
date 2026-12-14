@@ -101,7 +101,7 @@ namespace Company.EplanProjectConverter.Core
         private static void Write(NativeBackup source, XmlWriter xml, CancellationToken token, Action<string> report)
         {
             report("Обработка библиотек");
-            var connections = source.Connections.Where(c => !c.RequiresModelCheck).ToArray();
+            var connections = source.Connections.Select(c => c.ExchangeElement()).Where(c => c != null).ToArray();
             var libraries = source.SymbolLibraries().ToArray();
             var metadata = source.ProjectObjects.ToLookup(n => n.Name.LocalName);
             int steps = 11 + source.Pages.Length + source.Locations.Length + connections.Length +
@@ -136,7 +136,7 @@ namespace Company.EplanProjectConverter.Core
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             report("Формы и изделия");
             new NativePageTree(source, true, files, token).WriteTo(xml);
-            foreach (var link in connections) link.Fields.WriteTo(xml);
+            foreach (var link in connections) link.WriteTo(xml);
             foreach (var entry in metadata["O116"]) entry.WriteTo(xml);
             foreach (var article in source.Parts.Articles) article.WriteTo(xml);
             foreach (var view in source.PropertyViews) NativeObjectPxf.Encode(view).WriteTo(xml);

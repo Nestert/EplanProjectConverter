@@ -28,6 +28,8 @@ namespace Company.EplAddin.ProjectConverter
             {
                 string id = string.Empty;
                 context.GetParameter("JobId", ref id);
+                if (id != null && id.StartsWith("local-", StringComparison.Ordinal))
+                    return OfflineAction.Invoke(id.Substring("local-".Length));
                 string root = EplanProcessLauncher.Folder(id);
                 var ticket = EplanProcessLauncher.Read<WorkerTicket>(Path.Combine(root, "job.json"));
                 if (ticket == null || id != ticket.Id || (ticket.Phase != "target" && ticket.Phase != "offline" && ticket.Phase != "import" && ticket.Phase != "export")) return false;
@@ -45,6 +47,18 @@ namespace Company.EplAddin.ProjectConverter
                 ConverterLog.Info("worker.failed", ex.GetType().Name + " " + ex.Message);
                 return false;
             }
+        }
+
+        internal static WorkerReply RunPrepared(WorkerTicket ticket, Action<string, string> progress, OfflinePreparation prepared)
+        {
+            if (prepared == null || ticket.Phase != "offline" || !ticket.ValidFor(ConversionService.HostVersion))
+                throw new InvalidOperationException("Неверное задание импорта.");
+            return OfflineAction.Dispatch(() => Run(ticket, progress, prepared), token =>
+            {
+                var context = new ActionCallingContext();
+                context.AddParameter("JobId", "local-" + token);
+                return new CommandLineInterpreter().Execute(Name, context);
+            });
         }
 
         internal static WorkerReply Run(WorkerTicket ticket, Action<string, string> progress, OfflinePreparation prepared = null)

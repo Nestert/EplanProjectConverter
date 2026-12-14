@@ -85,6 +85,7 @@
     <Compile Include="HelperTab.cs" />
     <Compile Include="DirectHelper.cs" />
     <Compile Include="ConversionWorkerAction.cs" />
+    <Compile Include="OfflineAction.cs" />
     <Compile Include="EplanConversionApi.cs" />
     <Compile Include="EplanProcessLauncher.cs" />
     <Compile Include="EplanSnapshotReader.cs" />

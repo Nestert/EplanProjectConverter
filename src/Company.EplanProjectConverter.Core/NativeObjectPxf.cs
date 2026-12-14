@@ -115,7 +115,12 @@ namespace Company.EplanProjectConverter.Core
                 }
                 else if (kind == 18)
                 {
-                    Set(node, 0, 3, 13, 14, 189, 204, 207, 220, 4006);
+                    NativeConnection.ExchangeDefaults(node);
+                    Set(node, 0, 189, 204, 207, 216);
+                    Set(node, 1, 148);
+                    Set(node, "", 221, 4003, 4004);
+                    Set(node, "", Enumerable.Range(971, 8).ToArray());
+                    Set(node, "", Enumerable.Range(2131, 22).ToArray());
                 }
                 else if (kind == 173)
                 {
@@ -215,7 +220,7 @@ namespace Company.EplanProjectConverter.Core
                 case 962: if (BitConverter.ToDouble((byte[])value, 0) == -16002) return "L"; break;
                 case 2983: return NativeGeometryStream.BoundaryRepresentation((byte[])value);
                 case 2864: case 2012: case 2822: return ((string)value).Replace(";", "\\;");
-                case 247: case 1434: case 147: case 148: case 404: case 792: case 901:
+                case 247: case 1434: case 147: case 148: case 404: case 792: case 901: case 1263:
                     return unchecked((sbyte)(int)value).ToString(Culture);
                 case 1428: case 2856: case 2861: case 2881:
                 case 412: case 413: case 941: case 2451: case 192: case 690: case 771: case 964: case 1261: case 1262:
