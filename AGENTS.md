@@ -18,3 +18,7 @@
 В 2023 запускайте обе локальные фазы импорта EPJ через ConversionWorkerAction.RunLocalImport. Только offline требует OfflinePreparation. Не вызывайте PXFProject из таймера формы. Для прямого импорта сравнивайте отпечаток с project.txt. TransferSummary уточняет причину отказа только при подтверждении исходного отпечатка. Проверяйте совместимость при отсутствии ExportSummary.
 
 WorkInDestination разрешён только в локальной форме автономного импорта 2023 и сбрасывается при смене источника, папки или режима. Используйте OfflinePreparation.ReserveWorkspace и свойство WorkingDirectory только в памяти. Не принимайте произвольный путь в файле задания. Не очищайте каталог, который это задание не создало, либо каталог с признаками диагностики.
+
+В третьей строке project.txt сохраняйте C2 из TransferSummary.Fingerprint. Поля ExportSummary не дают права выдавать архив. При изменениях сверяйте оба направления совместимости, импорт со старым пакетом и без ExportSummary. Для автономного пути используйте NativeConnection.IsStandaloneShield при выгрузке и контроле A221.
+
+Сохраняйте три пути локального импорта в 2023 через WorkerTicket.UsesLocalImport и ValidLocalImport. Для подготовленного ZW1 разрешён только target с TransferInput, без внешних хешей и OfflinePreparation. Внешние процессы с ошибкой не дают права на публикацию.

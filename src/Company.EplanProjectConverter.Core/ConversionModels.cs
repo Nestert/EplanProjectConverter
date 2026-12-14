@@ -43,9 +43,18 @@ namespace Company.EplanProjectConverter.Core
         public string InputHash { get; set; }
         public string PayloadHash { get; set; }
 
+        // Select the host before Prepare() has filled in the input digest.
+        public bool UsesLocalImport(string version)
+        {
+            return TargetVersion == version && (Phase == "offline" || Phase == "import" ||
+                (Phase == "target" && TransferInput && version == "2023"));
+        }
+
         public bool ValidLocalImport(string version, bool prepared)
         {
-            return Phase == (prepared ? "offline" : "import") && ValidFor(version);
+            if (!UsesLocalImport(version) || !ValidFor(version) || prepared != (Phase == "offline")) return false;
+            // Embedded EPJ has its own digest in the archive descriptor.
+            return Phase != "target" || (InputHash == null && PayloadHash == null && ExportSummary == null);
         }
 
         public bool ValidFor(string version)
@@ -86,6 +95,7 @@ namespace Company.EplanProjectConverter.Core
         public string Error { get; set; }
         public bool UpgradeVerified { get; set; }
         public bool RestoreVerified { get; set; }
+        public bool ConnectionEndsVerified { get; set; }
         public string ArchiveHash { get; set; }
         public List<string> Differences { get; set; }
     }
@@ -97,8 +107,17 @@ namespace Company.EplanProjectConverter.Core
         public string Pages { get; set; }
         public string Functions { get; set; }
         public int Connections { get; set; }
+        public string ConnectionEnds { get; set; }
 
+        // The third line of project.txt is covered by the package SHA-256.
+        // An older importer will reject C2 instead of reporting a count-only match.
         public string Fingerprint()
+        {
+            string legacy = LegacyFingerprint();
+            return ConnectionEnds == null ? legacy : "C2:" + legacy + ":" + ConnectionEnds;
+        }
+
+        private string LegacyFingerprint()
         {
             return ProjectSnapshot.Digest(Pages, Functions, Connections);
         }
@@ -106,7 +125,13 @@ namespace Company.EplanProjectConverter.Core
         public List<string> Compare(string expected, TransferSummary source)
         {
             var differences = new List<string>();
-            if (Fingerprint() == expected) return differences;
+            if (Fingerprint() == expected || LegacyFingerprint() == expected) return differences;
+            const string endpoints = "Изменились соединения, их определения или выводы.";
+            if (expected != null && expected.StartsWith("C2:" + LegacyFingerprint() + ":", System.StringComparison.Ordinal))
+            {
+                differences.Add(endpoints);
+                return differences;
+            }
             if (source == null || source.Fingerprint() != expected)
                 differences.Add("Изменились страницы, обозначения функций или число соединений.");
             else
@@ -115,6 +140,8 @@ namespace Company.EplanProjectConverter.Core
                 if (Functions != source.Functions) differences.Add("Изменились обозначения функций или их количество.");
                 if (Connections != source.Connections)
                     differences.Add("Соединения — " + source.Connections + " → " + Connections);
+                else if (source.ConnectionEnds != null && ConnectionEnds != source.ConnectionEnds)
+                    differences.Add(endpoints);
             }
             return differences;
         }

@@ -829,7 +829,7 @@ namespace Company.EplanProjectConverter.Tests
                 .Any(s => s.Contains("разделено")), "A branch on one pin is not a split");
         }
 
-        public static void StandaloneShield()
+        private static NativeConnection TestShield()
         {
             var index = new byte[64];
             index[0] = 0xfe;
@@ -858,6 +858,32 @@ namespace Company.EplanProjectConverter.Tests
             node.Add(new XElement("P11", new XAttribute("P31004", "S2"), new XAttribute("P31006", "7"),
                 new XAttribute("P31142", "1")));
             node.Add(new XElement("P150", new XAttribute("P20013", "W"), new XAttribute("P20014", "8")));
+            return shield;
+        }
+
+        public static void ShieldComparison()
+        {
+            var before = TestShield();
+            var after = TestShield();
+            after.Fields.SetAttributeValue("A1", "18/42");
+            Assert.Equal(NativeModelIndex.ConnectionKey(before), NativeModelIndex.ConnectionKey(after), "Ignore object renumbering");
+            after.Fields.SetAttributeValue("A221", "0;0|1;1");
+            Assert.True(NativeModelIndex.ConnectionKey(before) != NativeModelIndex.ConnectionKey(after), "Detect changed A221 on an explicit shield");
+            var changes = NativeModelIndex.ConnectionChanges(new[] { before }, new[] { after }).ToArray();
+            Assert.True(changes.Length == 2 && changes[0].Contains("A221") && changes[0].Contains("18/42"), "Explain a unique shield change");
+            after.Fields.SetAttributeValue("A221", null);
+            Assert.True(NativeModelIndex.ConnectionKey(before) != NativeModelIndex.ConnectionKey(after), "Detect lost A221");
+            Assert.True(!NativeModelIndex.ConnectionChanges(new[] { before, before }, new[] { after })
+                .Any(line => line.Contains("A221")), "Do not guess between repeated shields");
+            after.Fields.SetAttributeValue("A220", "1");
+            before.Fields.SetAttributeValue("A220", "1");
+            Assert.Equal(NativeModelIndex.ConnectionKey(before), NativeModelIndex.ConnectionKey(after), "Leave generated shields unchanged");
+        }
+
+        public static void StandaloneShield()
+        {
+            var shield = TestShield();
+            var node = shield.Fields;
             var key = NativeModelIndex.ConnectionKey(shield);
             var output = shield.ExchangeElement();
             Assert.True(output != null && output.Name == "O18" && shield.RequiresModelCheck, "Explicit O18 still checked");

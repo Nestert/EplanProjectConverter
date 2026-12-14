@@ -158,7 +158,7 @@ namespace Company.EplAddin.ProjectConverter
                     prepared = _preparation.GetAwaiter().GetResult();
                 }
                 if (_process == null && _remote == null && _cancelled) throw new OperationCanceledException();
-                bool importHere = (_job.Phase == "import" || _job.Phase == "offline") && HostVersion == _job.TargetVersion;
+                bool importHere = _job.UsesLocalImport(HostVersion);
                 if ((!_started || importHere) && EplanBusyDetector.IsBusy())
                 {
                     _timer.Start();
@@ -186,7 +186,7 @@ namespace Company.EplAddin.ProjectConverter
                 string version = _job.Phase == "export" ? _job.SourceVersion : _job.TargetVersion;
                 if (importHere)
                 {
-                    // Both paths import an EPJ. The older platform never opens the 2026 database.
+                    // Every local path imports EPJ. The older platform never opens the 2026 database.
                     _workerPending = true;
                     if (prepared != null) _progress("Подготовка EPJ", "Выполнено");
                     var local = ConversionWorkerAction.RunLocalImport(_job, _progress, prepared);
@@ -228,7 +228,7 @@ namespace Company.EplAddin.ProjectConverter
             if (!File.Exists(path))
             {
                 if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
-                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.10 и лицензию.");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.11 и лицензию.");
             }
             var reply = EplanProcessLauncher.Read<WorkerReply>(path);
             if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
@@ -308,7 +308,10 @@ namespace Company.EplAddin.ProjectConverter
                 (_job.TransferInput || _request.Direct || _request.Offline) ? "Импортировано. Требуется сверка" : "Проверено";
             _result.Message = (_job.PrepareTransfer ? "Передайте этот .zw1 на другой компьютер. Выберите его в плагине целевой версии." :
                 _request.Offline ? "Локальная копия восстановлена в EPLAN 2023. Сверены страницы, функции, выводы соединений, изделия и вложения. Обмен EPJ может изменить свойства. Проверьте схемы и 3D." :
-                (_job.TransferInput || _request.Direct) ? "Архив EPLAN " + _job.TargetVersion + " восстановлен. Страницы, обозначения функций и число соединений сверены. Возможны потери при обмене EPJ. Проверьте схемы и 3D." :
+                (_job.TransferInput || _request.Direct) ? "Архив EPLAN " + _job.TargetVersion + " восстановлен. " +
+                    (reply.ConnectionEndsVerified ? "Сверены страницы, обозначения функций и выводы соединений." :
+                        "Сверены страницы, обозначения функций и число соединений. Для сверки выводов обновите оба плагина и повторите экспорт.") +
+                    " Возможны потери при обмене EPJ. Проверьте схемы и 3D." :
                 "Архив восстановлен в EPLAN " + _job.TargetVersion + ". Данные после восстановления совпадают с обновлённой копией.") +
                 " SHA-256 " + reply.ArchiveHash;
             if (_request.Offline && reply.MissingViewSources > 0)

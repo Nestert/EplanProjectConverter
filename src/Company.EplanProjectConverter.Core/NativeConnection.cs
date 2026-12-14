@@ -55,21 +55,27 @@ namespace Company.EplanProjectConverter.Core
             NativeFields.Defaults(item, "", 4029);
         }
 
-        public XElement ExchangeElement()
+        internal bool IsStandaloneShield()
         {
-            if (!RequiresModelCheck) return Fields;
+            if (!RequiresModelCheck || Source != null || Target != null) return false;
             // Most O18 records are regenerated. The native export also includes a
             // standalone, unconnected cable shield with explicit A212=0. Generated
             // shields have A220=1 and no A212. Neither a null pin nor a color suffices.
             var wire = Fields.Element("P11");
             var cable = Fields.Element("P150");
-            if (Source != null || Target != null || SourcePoint != 0 || TargetPoint != 0 ||
-                (string)Fields.Attribute("A212") != "0" || Fields.Attribute("A220") != null ||
-                (string)Fields.Attribute("A201") != "2" || (string)Fields.Attribute("A1381") != "4" ||
-                (string)Fields.Attribute("A1382") != "1" || (string)Fields.Attribute("A1383") != "4" ||
-                wire == null || (string)wire.Attribute("P31142") != "1" ||
-                (string)wire.Attribute("P31006") != "7" || string.IsNullOrWhiteSpace((string)wire.Attribute("P31004")) ||
-                cable == null || string.IsNullOrWhiteSpace((string)cable.Attribute("P20013"))) return null;
+            return SourcePoint == 0 && TargetPoint == 0 &&
+                (string)Fields.Attribute("A212") == "0" && Fields.Attribute("A220") == null &&
+                (string)Fields.Attribute("A201") == "2" && (string)Fields.Attribute("A1381") == "4" &&
+                (string)Fields.Attribute("A1382") == "1" && (string)Fields.Attribute("A1383") == "4" &&
+                wire != null && (string)wire.Attribute("P31142") == "1" &&
+                (string)wire.Attribute("P31006") == "7" && !string.IsNullOrWhiteSpace((string)wire.Attribute("P31004")) &&
+                cable != null && !string.IsNullOrWhiteSpace((string)cable.Attribute("P20013"));
+        }
+
+        public XElement ExchangeElement()
+        {
+            if (!RequiresModelCheck) return Fields;
+            if (!IsStandaloneShield()) return null;
             var item = new XElement(Fields.Name);
             ExchangeDefaults(item);
             NativeFields.Defaults(item, 1, 148, 219);

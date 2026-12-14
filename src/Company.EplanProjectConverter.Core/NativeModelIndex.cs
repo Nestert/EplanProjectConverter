@@ -111,10 +111,10 @@ namespace Company.EplanProjectConverter.Core
 
         public static string ConnectionKey(NativeConnection link)
         {
-            return ConnectionKey(link, WireValues(link.Fields), RouteKey(link.Fields));
+            return new PathDetail(link).Key;
         }
 
-        private static string ConnectionKey(NativeConnection link, string[] wire, string route)
+        private static string ConnectionIdentity(NativeConnection link, string[] wire, string route)
         {
             // Automatically generated connections may get new IDs. Keep both directed, indexed ends.
             string unresolved = null;
@@ -166,13 +166,19 @@ namespace Company.EplanProjectConverter.Core
             internal readonly int StartPin, EndPin;
 
             private readonly string[] _wire;
-            private readonly string _definition, _route;
+            private readonly string _definition, _route, _shieldIdentity;
 
             internal PathDetail(NativeConnection link)
             {
                 _wire = WireValues(link.Fields);
                 _route = RouteKey(link.Fields);
-                Key = ConnectionKey(link, _wire, _route);
+                Key = ConnectionIdentity(link, _wire, _route);
+                if (link.IsStandaloneShield())
+                {
+                    // Both PXF exports retain A221, but 2023 can rewrite it during import.
+                    _shieldIdentity = Key;
+                    Key = ProjectSnapshot.Digest(_shieldIdentity, Identity(link.Fields, "A221"));
+                }
                 _definition = Identity(link.Fields, "A1381", "A1382", "A1383");
                 Id = (string)link.Fields.Attribute("A1");
                 Kind = link.Fields.Name.LocalName;
@@ -203,6 +209,12 @@ namespace Company.EplanProjectConverter.Core
 
             internal string Explain(PathDetail[] missing, PathDetail[] added)
             {
+                if (_shieldIdentity != null && missing.Count(p => p._shieldIdentity == _shieldIdentity) == 1)
+                {
+                    var matches = added.Where(p => p._shieldIdentity == _shieldIdentity).Take(2).ToArray();
+                    if (matches.Length == 1)
+                        return ". В " + matches[0].Id + " изменилось поле A221 экрана кабеля.";
+                }
                 if (Source != null && Target != null)
                 {
                     var pairs = added.Where(SamePins).Take(2).ToArray();

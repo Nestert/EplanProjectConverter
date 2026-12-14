@@ -1,18 +1,24 @@
-# EPLAN Project Converter · 1.3.0-preview.10
+# EPLAN Project Converter · 1.3.0-preview.11
 
 ## Автономный перенос обычного ZW1 из EPLAN 2026 в 2023
 
-[Скачать установочный ZIP для EPLAN 2023 x64](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.10/Company.EplanProjectConverter-1.3.0-preview.10-EPLAN2023-Release.zip) · [SHA-256](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.10/Company.EplanProjectConverter-1.3.0-preview.10-EPLAN2023-Release.zip.sha256)
+[Скачать установочный ZIP для EPLAN 2023 x64](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.11/Company.EplanProjectConverter-1.3.0-preview.11-EPLAN2023-Release.zip) · [SHA-256](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.11/Company.EplanProjectConverter-1.3.0-preview.11-EPLAN2023-Release.zip.sha256)
 
-[Скачать дополнительный ZIP для EPLAN 2026 x64](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.10/Company.EplanProjectConverter-1.3.0-preview.10-EPLAN2026-Release.zip) · [SHA-256](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.10/Company.EplanProjectConverter-1.3.0-preview.10-EPLAN2026-Release.zip.sha256)
+[Скачать дополнительный ZIP для EPLAN 2026 x64](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.11/Company.EplanProjectConverter-1.3.0-preview.11-EPLAN2026-Release.zip) · [SHA-256](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.11/Company.EplanProjectConverter-1.3.0-preview.11-EPLAN2026-Release.zip.sha256)
 
 Пробная версия для ПК с EPLAN Electric P8 2023. Требуются лицензия API Extension, Windows x64, Windows PowerShell и системный `tar.exe` с поддержкой 7z. Устанавливать EPLAN 2026 или настраивать помощника не нужно.
 
-[Инструкция для второго ПК и результаты проверок](docs/release-1.3.0-preview.10.md) · [Стабильная 1.2.0](https://github.com/Nestert/EplanProjectConverter/releases/tag/v1.2.0)
+[Инструкция для второго ПК и результаты проверок](docs/release-1.3.0-preview.11.md) · [Стабильная 1.2.0](https://github.com/Nestert/EplanProjectConverter/releases/tag/v1.2.0)
 
 Проверена только сборка источника **2026.0.3.25794**. При расхождениях плагин сохраняет отчёт и блокирует выдачу архива.
 
-**Что изменилось в Preview 10.** При автономном переносе в EPLAN 2023 можно разместить рабочие копии и файл EPJ в папке результата. Это помогает, когда на системном диске мало места. По умолчанию сохраняется прежнее размещение.
+**В Preview 11** при прямом переносе, через помощника и в подготовленном ZW1 сверяются оба конца соединений. Изменение выводов может остановить выдачу даже при прежнем числе соединений. В автономном режиме добавлена проверка внутреннего поля A221 у отдельных экранов кабеля.
+
+При открытии подготовленного ZW1 в EPLAN 2023 импорт выполняется в текущем сеансе. Пока EPLAN занят, дождитесь окончания контрольного восстановления. Не завершайте процесс принудительно.
+
+**Порядок обновления.** Сначала установите пакет 2023 на компьютере получателя. Затем обновите пакет 2026 на стороне отправителя и повторите экспорт. Старый импортёр отклонит новый пакет. Старые пакеты принимаются по прежним правилам, ограничение проверки указано в отчёте. Для автономного импорта обычной резервной копии нужен только пакет 2023.
+
+**В Preview 10** при автономном переносе в EPLAN 2023 можно разместить рабочие копии и файл EPJ в папке результата. Это помогает, когда на системном диске мало места. По умолчанию сохраняется прежнее размещение.
 
 **В Preview 9** импорт из окна EPLAN 2023 проходит через команду платформы и при прямом обмене. Если обе локальные версии плагина обновлены, при отказе в отчёте указано, что именно изменилось при переносе — страницы, обозначения функций или число соединений. Для старого экспортёра, помощника и подготовленного архива сообщение остаётся общим. ZIP для 2026 нужен на стороне экспорта при прямом обмене, для помощника и подготовки архивов. Для автономного переноса достаточно ZIP для 2023.
 
@@ -30,7 +36,7 @@
 1. Скачайте ZIP и соответствующий файл `.sha256` в одну папку. Проверьте сумму до распаковки. Например, для 2023 выполните в PowerShell из папки загрузки следующую команду.
 
    ```powershell
-   $zip = 'Company.EplanProjectConverter-1.3.0-preview.10-EPLAN2023-Release.zip'
+   $zip = 'Company.EplanProjectConverter-1.3.0-preview.11-EPLAN2023-Release.zip'
    $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw) -split '\s+')[0]
    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
    'SHA-256 OK'
@@ -107,6 +113,6 @@
 
 ## Статус версии
 
-[Что проверено в Preview 10](docs/release-1.3.0-preview.10.md) · [Сборка и тестирование](docs/build.md)
+[Что проверено в Preview 11](docs/release-1.3.0-preview.11.md) · [Сборка и тестирование](docs/build.md)
 
 Независимый проект. EPLAN и библиотеки EPLAN API в поставку не входят.

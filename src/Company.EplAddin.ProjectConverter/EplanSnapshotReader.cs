@@ -113,6 +113,29 @@ namespace Company.EplAddin.ProjectConverter
                 pin == null ? null : pin.Name, pin == null ? null : pin.Designation);
         }
 
+        internal static string TransferConnection(Connection wire)
+        {
+            RequireValid(wire);
+            var route = wire as Connection3D;
+            if (route != null) return ProjectSnapshot.Digest("3D", RouteEnds(route));
+            var definition = wire.FunctionDefinition;
+            string ignored;
+            return ProjectSnapshot.Digest("2D", Endpoint(wire.StartSymbolReference, wire.StartPin, out ignored),
+                wire.StartIndex, Endpoint(wire.EndSymbolReference, wire.EndPin, out ignored), wire.EndIndex,
+                wire.RepresentationType, wire.KindOfWire, definition == null ? null : (object)definition.Id);
+        }
+
+        private static string RouteEnds(Connection3D route)
+        {
+            var start = route.StartObject;
+            var end = route.EndObject;
+            var first = route.StartConnectionPointPosition;
+            var last = route.EndConnectionPointPosition;
+            return ProjectSnapshot.Digest(first == null ? null : (object)first.Index, last == null ? null : (object)last.Index,
+                first == null ? null : first.Name, last == null ? null : last.Name,
+                start == null ? null : start.Name, end == null ? null : end.Name);
+        }
+
         private sealed class Reader
         {
             private readonly NativeModelIndex _archive;
@@ -461,14 +484,7 @@ namespace Company.EplAddin.ProjectConverter
 
             private void ReadRoute(Connection3D route, string label, string key)
             {
-                var start = route.StartObject;
-                var end = route.EndObject;
-                var first = route.StartConnectionPointPosition;
-                var last = route.EndConnectionPointPosition;
-                var data = new List<object> { key, route.IsRouted, route.RoutingType,
-                    first == null ? null : (object)first.Index, last == null ? null : (object)last.Index,
-                    first == null ? null : first.Name, last == null ? null : last.Name,
-                    start == null ? null : start.Name, end == null ? null : end.Name };
+                var data = new List<object> { key, route.IsRouted, route.RoutingType, RouteEnds(route) };
                 if (route.IsRouted)
                     foreach (var point in route.RoutePoints)
                         data.AddRange(new object[] { point.X, point.Y, point.Z });

@@ -74,6 +74,7 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("View part preserves existing and unresolved connection references", NativeRecordTests.ViewSource);
             tests.Run("Native connection endpoints", NativeRecordTests.Connections);
             tests.Run("Export a standalone shield once, keep generated shields implicit", NativeRecordTests.StandaloneShield);
+            tests.Run("Compare A221 for explicit standalone shields", NativeRecordTests.ShieldComparison);
             tests.Run("Retain cable assignment and wire data on connected paths", NativeRecordTests.WireProperties);
             tests.Run("Ordered route points and segments survive import", NativeRecordTests.RoutingPath);
             tests.Run("Explain jumper changes only for uniquely paired connections", NativeRecordTests.JumperChanges);
@@ -84,7 +85,9 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Native object records and compressed continuations", NativeRecordTests.Run);
             tests.Run("Ordinary 2026 backup from 2023", Direct);
             tests.Run("Local imports require the correct EPJ source", LocalImport);
+            tests.Run("Import embedded EPJ in the current EPLAN 2023 command", LocalTransfer);
             tests.Run("Transfer details must match the package fingerprint", TransferDetails);
+            tests.Run("Transfer detects changed endpoints without relying on counts", TransferEnds);
             tests.Run("Offline job runs in 2023 alone", Offline);
             tests.Run("Destination workspace belongs to an explicit local offline request", WorkspaceRoute);
             tests.Run("Offline workspace claims a new private directory, never an existing project", WorkspaceDirectory);
@@ -389,7 +392,31 @@ namespace Company.EplanProjectConverter.Tests
             Assert.True(!job.ValidLocalImport("2026", false), "Wrong platform");
             job.Phase = "target";
             job.TransferInput = true;
-            Assert.True(!job.ValidLocalImport("2023", false), "Prepared archives use their own worker");
+            Assert.True(!job.ValidLocalImport("2023", false), "Reject direct exchange hashes on prepared archive");
+        }
+
+        private static void LocalTransfer()
+        {
+            var job = new WorkerTicket { Phase = "target", SourceVersion = "2026", TargetVersion = "2023",
+                ProjectName = "Test", TransferInput = true };
+            Assert.True(job.ValidLocalImport("2023", false), "Prepared archive uses local 2023 command");
+            Assert.True(!job.ValidLocalImport("2023", true), "No offline preparation for embedded EPJ");
+            Assert.True(!job.ValidLocalImport("2026", false), "Must use target host");
+            job.InputHash = new string('1', 64);
+            Assert.True(!job.ValidLocalImport("2023", false), "Reject direct input hash");
+            job.InputHash = null;
+            job.PayloadHash = new string('2', 64);
+            Assert.True(!job.ValidLocalImport("2023", false), "Read the hash from the embedded package marker");
+            job.PayloadHash = null;
+            job.PreparedCopy = true;
+            Assert.True(!job.ValidLocalImport("2023", false), "Cannot import a current project as an archive");
+            job.PreparedCopy = false;
+            job.TargetVersion = "2025";
+            Assert.True(job.ValidFor("2025") && !job.ValidLocalImport("2025", false), "Preserve 2025 worker");
+            job.TransferInput = false;
+            job.TargetVersion = "2023";
+            job.SourceVersion = "2.9";
+            Assert.True(job.ValidFor("2023") && !job.ValidLocalImport("2023", false), "Ordinary upgrade stays separate");
         }
 
         private static void TransferDetails()
@@ -414,6 +441,34 @@ namespace Company.EplanProjectConverter.Tests
             var ticket = json.Deserialize<WorkerTicket>(json.Serialize(new WorkerTicket { ExportSummary = reply.ExportSummary }));
             Assert.Equal(expected, ticket.ExportSummary.Fingerprint(), "Export reply and import job round trip");
             Assert.True(json.Deserialize<WorkerReply>("{\"Phase\":\"export\"}").ExportSummary == null, "Old exporter");
+        }
+
+        private static void TransferEnds()
+        {
+            string a = ProjectSnapshot.Digest("X1", 2, "X2", 2, 10);
+            string b = ProjectSnapshot.Digest("X1", 0, "X2", 0, 10);
+            var source = new TransferSummary { Pages = "P", Functions = "F", Connections = 3 };
+            string legacy = source.Fingerprint();
+            source.ConnectionEnds = ProjectSnapshot.PageIndex(new[] { a, b, a });
+            string index = source.Fingerprint();
+            var actual = new TransferSummary { Pages = "P", Functions = "F", Connections = 3,
+                ConnectionEnds = ProjectSnapshot.PageIndex(new[] { a, a, b }) };
+            Assert.True(index != legacy, "Extended index must not be accepted by a legacy reader");
+            Assert.Equal(0, actual.Compare(index, null).Count, "Order independent without a worker summary");
+            Assert.Equal(0, actual.Compare(legacy, null).Count, "Old package still supported");
+            foreach (string changed in new[] { b, ProjectSnapshot.Digest("X2", 2, "X1", 2, 10),
+                ProjectSnapshot.Digest("X1", 2, "X2", 2, 7) })
+            {
+                actual.ConnectionEnds = ProjectSnapshot.PageIndex(new[] { a, b, changed });
+                Assert.True(actual.Compare(index, source).Single().Contains("вывод"), "Same count, changed connection");
+                Assert.True(actual.Compare(index, null).Single().Contains("вывод"), "Prepared or remote transfer");
+                Assert.True(actual.Compare(index, actual).Count > 0, "Untrusted summary cannot override package");
+            }
+            actual.ConnectionEnds = null;
+            Assert.True(actual.Compare(index, source).Count > 0, "Missing target detail");
+            Assert.True(actual.Compare(index + "x", null).Count > 0, "Corrupted extended index");
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            Assert.Equal(index, json.Deserialize<TransferSummary>(json.Serialize(source)).Fingerprint(), "Roundtrip");
         }
 
         private static void Direct()
@@ -507,6 +562,14 @@ namespace Company.EplanProjectConverter.Tests
                 var target = Path.Combine(folder, "import");
                 Assert.Equal("pages", TransferPackage.Unpack(zip, target, "2026", "Trial", hash), "Page signature");
                 Assert.Equal("test", File.ReadAllText(Path.Combine(target, "DOC", "Тест.txt")), "Document");
+                var extended = new TransferSummary { Pages = "P", Functions = "F", Connections = 2,
+                    ConnectionEnds = ProjectSnapshot.PageIndex(new[] { "a", "b" }) };
+                string v2 = Path.Combine(folder, "connections.zip");
+                TransferPackage.Create(v2, project, epj, "2026", "Trial", extended.Fingerprint());
+                string index = TransferPackage.Unpack(v2, target + "4", "2026", "Trial", ConversionCoordinator.Hash(v2));
+                Assert.Equal(0, extended.Compare(index, null).Count, "No separate summary in prepared archive");
+                extended.ConnectionEnds = ProjectSnapshot.PageIndex(new[] { "a", "a" });
+                Assert.True(extended.Compare(index, null).Count > 0, "Endpoint change in prepared archive");
                 Reject(delegate { TransferPackage.Unpack(zip, target+"1", "2026", "Trial", "bad"); });
                 Reject(delegate { TransferPackage.Unpack(zip, target+"2", "2026", "other", hash); });
                 using (var archive = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Update))

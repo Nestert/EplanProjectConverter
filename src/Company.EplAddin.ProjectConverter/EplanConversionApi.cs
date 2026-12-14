@@ -113,9 +113,11 @@ namespace Company.EplAddin.ProjectConverter
             using (var finder = new DMObjectsFinder(project))
             {
                 var functions = finder.GetFunctions(null, true).Where(f => !f.IsTransient || !f.IsTemplate);
-                var connections = finder.GetConnections(null).Count(c => !c.IsTransient || !c.IsTemplate);
+                var connections = finder.GetConnections(null).Where(c => !c.IsTransient || !c.IsTemplate)
+                    .Select(EplanSnapshotReader.TransferConnection).ToArray();
                 return new TransferSummary { Pages = Pages(project),
-                    Functions = ProjectSnapshot.PageIndex(functions.Select(f => f.Name)), Connections = connections };
+                    Functions = ProjectSnapshot.PageIndex(functions.Select(f => f.Name)), Connections = connections.Length,
+                    ConnectionEnds = ProjectSnapshot.PageIndex(connections) };
             }
         }
 
@@ -213,12 +215,14 @@ namespace Company.EplAddin.ProjectConverter
                         throw new InvalidOperationException("Список страниц отличается от открытого исходного проекта.");
                     if (_transferIndex != null)
                     {
-                        var differences = TransferIndex(project).Compare(_transferIndex, _job.ExportSummary ?? _reply.ExportSummary);
+                        var actual = TransferIndex(project);
+                        var differences = actual.Compare(_transferIndex, _job.ExportSummary ?? _reply.ExportSummary);
                         if (differences.Count > 0)
                         {
                             _reply.Differences.AddRange(differences);
                             throw new InvalidOperationException("Проект не совпадает с данными экспорта. Архив не выдан.");
                         }
+                        _reply.ConnectionEndsVerified = actual.Fingerprint() == _transferIndex;
                     }
                     var snapshot = EplanSnapshotReader.Capture(project, _offlineIndex);
                     ConverterLog.Info("inspect.snapshot", "complete");
