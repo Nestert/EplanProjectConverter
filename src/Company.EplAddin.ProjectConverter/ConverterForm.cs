@@ -37,6 +37,7 @@ namespace Company.EplAddin.ProjectConverter
         private readonly Button _prepare = new Button { Text = "Подготовить для передачи", AutoSize = true, Visible = false };
         private readonly Label _details = new Label { AutoSize = true, Margin = new Padding(8, 7, 0, 0) };
         private readonly CheckBox _offline = new CheckBox { Text = "Автономно в EPLAN 2023 (экспериментально)", AutoSize = true, Checked = true };
+        private readonly CheckBox _workInDestination = new CheckBox { Text = "Временные файлы в папке результата", AutoSize = true };
         private readonly CheckBox _useHelper = new CheckBox { Text = "Помощник 2026 в общей папке", AutoSize = true };
         private readonly TextBox _helperFolder = new TextBox { Dock = DockStyle.Fill };
         private readonly Button _browseHelper = new Button { Text = "Обзор…", AutoSize = true };
@@ -73,13 +74,14 @@ namespace Company.EplAddin.ProjectConverter
             LoadSettings();
             _versions = new[] { ConversionService.HostVersion };
             _offline.CheckedChanged += delegate { UpdateTargets(); };
+            _workInDestination.CheckedChanged += delegate { UpdateControls(); };
             _useHelper.CheckedChanged += delegate { UpdateControls(); };
             _helperFolder.TextChanged += delegate { UpdateControls(); };
             _browseHelper.Click += delegate { HelperTab.Browse(this, _helperFolder); };
             _target.SelectedIndexChanged += delegate { UpdateControls(); };
             _current.Click += delegate { ChooseCurrent(); };
             _archive.Click += delegate { ChooseArchive(); };
-            _destination.TextChanged += delegate { UpdateControls(); };
+            _destination.TextChanged += delegate { _workInDestination.Checked = false; UpdateControls(); };
             _start.Click += delegate { StartConversion(false); };
             _prepare.Click += delegate { StartConversion(true); };
             _cancel.Click += delegate { RequestCancel(); };
@@ -132,8 +134,9 @@ namespace Company.EplAddin.ProjectConverter
             _inputs.SetColumnSpan(data, 2);
             _inputs.Controls.Add(_mode, 0, 4);
             _inputs.SetColumnSpan(_mode, 3);
-            _inputs.Controls.Add(_offline, 0, 5);
-            _inputs.SetColumnSpan(_offline, 3);
+            var offlineOptions = Row(_offline, _workInDestination);
+            _inputs.Controls.Add(offlineOptions, 0, 5);
+            _inputs.SetColumnSpan(offlineOptions, 3);
             _inputs.Controls.Add(_useHelper, 0, 6);
             _inputs.Controls.Add(_helperFolder, 1, 6);
             _inputs.Controls.Add(_browseHelper, 2, 6);
@@ -178,6 +181,7 @@ namespace Company.EplAddin.ProjectConverter
 
         private void ResetSource()
         {
+            _workInDestination.Checked = false;
             _descriptor = null;
             _portable = false;
             _details.Text = string.Empty;
@@ -318,6 +322,9 @@ namespace Company.EplAddin.ProjectConverter
             _start.Visible = !canPrepare || _target.Items.Count > 0;
             bool local = _versions.Contains("2026");
             _offline.Visible = Direct;
+            bool canChooseWorkspace = Offline && ConversionService.HostVersion == "2023";
+            _workInDestination.Visible = canChooseWorkspace;
+            if (!canChooseWorkspace) _workInDestination.Checked = false;
             _useHelper.Visible = Direct && !Offline;
             _useHelper.Enabled = local;
             if (Direct && !Offline && !local && !_useHelper.Checked) _useHelper.Checked = true;
@@ -338,6 +345,8 @@ namespace Company.EplAddin.ProjectConverter
             {
                 _mode.ForeColor = Color.DarkRed;
                 _mode.Text = "Только на этом ПК. При расхождениях архив не выдаётся. Проверьте схемы и 3D.";
+                if (_workInDestination.Checked)
+                    _mode.Text = "Выберите личную папку на диске NTFS без синхронизации. При ошибке там останется копия проекта.";
                 if (ProjectFiles.ProductVersion(_descriptor) != NativePxfWriter.SupportedVersion)
                 {
                     _mode.Text = "Автономный режим проверен только для сборки " + NativePxfWriter.SupportedVersion + ".";
@@ -390,6 +399,7 @@ namespace Company.EplAddin.ProjectConverter
             {
                 CurrentProject = _currentProject, SourcePath = _source.Text, SourceVersion = _version.Text,
                 Offline = !prepare && Offline,
+                WorkInDestination = !prepare && Offline && _workInDestination.Checked,
                 HelperFolder = !prepare && Remote ? _helperFolder.Text.Trim() : null,
                 Descriptor = _descriptor, TransferInput = _portable, PrepareTransfer = prepare,
                 TargetVersion = prepare ? _version.Text : _target.Text, Destination = _destination.Text.Trim()

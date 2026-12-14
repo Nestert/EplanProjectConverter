@@ -69,7 +69,7 @@ namespace Company.EplAddin.ProjectConverter
             {
                 if (!ticket.ValidFor(reply.Version) || (prepared != null && ticket.Phase != "offline"))
                     throw new InvalidOperationException("Неверная версия исполнителя или имя проекта.");
-                var operations = new EplanConversionApi(ticket, reply, progress);
+                var operations = new EplanConversionApi(ticket, reply, progress, prepared);
                 if (ticket.Phase == "export") operations.ExportDirect();
                 else operations.ConvertAndVerify(prepared);
             }
@@ -78,7 +78,8 @@ namespace Company.EplAddin.ProjectConverter
                 reply.Error = error.GetType().Name + " — " + error.Message;
                 if (System.Text.RegularExpressions.Regex.IsMatch(reply.Error, "blob|index|индекс|диагност|diagnostic",
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                    File.WriteAllText(Path.Combine(EplanProcessLauncher.Folder(ticket.Id), "review.required"), "diagnostics");
+                    File.WriteAllText(Path.Combine(prepared == null ? EplanProcessLauncher.Folder(ticket.Id) :
+                        prepared.WorkingDirectory, "review.required"), "diagnostics");
                 ConverterLog.Info("worker.error", reply.Error);
             }
             return reply;

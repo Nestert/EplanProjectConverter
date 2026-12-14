@@ -86,6 +86,8 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Local imports require the correct EPJ source", LocalImport);
             tests.Run("Transfer details must match the package fingerprint", TransferDetails);
             tests.Run("Offline job runs in 2023 alone", Offline);
+            tests.Run("Destination workspace belongs to an explicit local offline request", WorkspaceRoute);
+            tests.Run("Offline workspace claims a new private directory, never an existing project", WorkspaceDirectory);
             tests.Run("Prepared import is bound to one synchronous action on the same thread", LocalAction);
             tests.Run("Offline preparation rejects wrong phases, tampering and cancellation", Preparation);
             tests.Run("Offline staging stops during copy and never overwrites a job", CopyCancellation);
@@ -248,6 +250,45 @@ namespace Company.EplanProjectConverter.Tests
             job.PreparedCopy = false;
             job.InputHash = null;
             Assert.True(!job.ValidFor("2023"), "Needs input digest");
+        }
+
+        private static void WorkspaceRoute()
+        {
+            var request = new ConversionRequest { Offline = true, SourceVersion = "2026", TargetVersion = "2023",
+                SourcePath = @"C:\jobs\input.zw1", Destination = @"C:\results" };
+            var installed = new[] { "2023", "2026" };
+            Assert.True(!request.WorkInDestination, "Preserve private default");
+            request.WorkInDestination = true;
+            ConversionCoordinator.Validate(request, "2023", installed);
+            Reject(() => ConversionCoordinator.Validate(request, "2026", installed));
+            request.Offline = false;
+            Reject(() => ConversionCoordinator.Validate(request, "2023", installed));
+            request.TransferInput = true;
+            Reject(() => ConversionCoordinator.Validate(request, "2023", installed));
+            Assert.True(typeof(WorkerTicket).GetProperty("WorkInDestination") == null, "No work path accepted from disk");
+        }
+
+        private static void WorkspaceDirectory()
+        {
+            string parent = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                string id = Guid.NewGuid().ToString("N");
+                string folder = Path.Combine(parent, "Результат 2023");
+                Reject(() => OfflinePreparation.ReserveWorkspace(folder, ".."));
+                Reject(() => OfflinePreparation.ReserveWorkspace(Path.Combine(parent, "project.edb", "DOC"), id));
+                Reject(() => OfflinePreparation.ReserveWorkspace(@"\\server\share", id));
+                Assert.True(!Directory.Exists(folder) && !Directory.Exists(Path.Combine(parent, "project.edb")), "Rejected before writing");
+                string root = OfflinePreparation.ReserveWorkspace(folder, id);
+                Assert.Equal(Path.Combine(folder, id), root, "Work on chosen drive");
+                Assert.True(new DirectoryInfo(root).GetAccessControl().AreAccessRulesProtected, "Do not inherit shared access");
+                string marker = Path.Combine(root, "sentinel.txt");
+                File.WriteAllText(marker, "keep");
+                Reject(() => OfflinePreparation.ReserveWorkspace(folder, id));
+                Assert.Equal("keep", File.ReadAllText(marker), "Do not reuse another job");
+                Assert.Equal(1, Directory.GetFileSystemEntries(folder).Length, "No staging debris");
+            }
+            finally { Directory.Delete(parent, true); }
         }
 
         private static void ChangedDescriptor()

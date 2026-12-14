@@ -44,7 +44,14 @@ try {
     if (!(Get-ConverterTestField '_archive').Enabled) { throw 'Archive metadata timeout' }
     Write-Output (Get-ConverterTestField '_details').Text
     Assert-ConverterOffline
+    $work = Get-ConverterTestField '_workInDestination'
+    if ($work.Checked) { throw 'Workspace must be opt-in' }
+    $work.Checked = $true
+    (Get-ConverterTestField '_destination').Text = (Join-Path $testFolder 'alternate')
+    if ($work.Checked) { throw 'Changed destination retained consent' }
+    $work.Checked = $true
     (Get-ConverterTestField '_offline').Checked = $false
+    if ($work.Checked) { throw 'Direct exchange inherited temporary folder' }
     if ('2026' -in (Get-ConverterTestField '_versions')) {
         if (Get-ConverterTestProperty 'Remote') { throw 'Helper selected despite local 2026' }
         (Get-ConverterTestField '_useHelper').Checked = $true
@@ -54,7 +61,9 @@ try {
     }
     (Get-ConverterTestField '_offline').Checked = $true
     Assert-ConverterOffline
+    $work.Checked = $true
     $type.GetMethod('ResetSource',$flags).Invoke($form,@())
+    if ($work.Checked) { throw 'New archive retained workspace selection' }
     if ((Get-ConverterTestField '_start').Enabled) { throw 'Reset failed' }
     Write-Output 'PASS Offline form, explicit helper, reset'
 }

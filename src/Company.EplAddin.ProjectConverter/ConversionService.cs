@@ -22,7 +22,8 @@ namespace Company.EplAddin.ProjectConverter
         private readonly Timer _timer = new Timer { Interval = 400 };
         private readonly Stopwatch _watch = new Stopwatch();
         private readonly ConversionResult _result = new ConversionResult();
-        private readonly string _root;
+        private string _root;
+        private bool _ownsRoot;
         private readonly string _output;
         private Process _process;
         private int _lines;
@@ -79,7 +80,7 @@ namespace Company.EplAddin.ProjectConverter
             if (run == null) return;
             run._cancelled = true;
             run._stop.Cancel();
-            if (Directory.Exists(run._root))
+            if (run._ownsRoot && Directory.Exists(run._root))
             {
                 try { File.WriteAllText(Path.Combine(run._root, "cancel"), "cancel"); }
                 catch (Exception ex) { ConverterLog.Info("cancel.failed", ex.Message); }
@@ -88,8 +89,16 @@ namespace Company.EplAddin.ProjectConverter
 
         private void Prepare()
         {
-            Directory.CreateDirectory(_request.Destination);
-            Directory.CreateDirectory(_root);
+            if (_request.WorkInDestination)
+                _root = OfflinePreparation.ReserveWorkspace(_request.Destination, _job.Id);
+            else
+            {
+                Directory.CreateDirectory(_request.Destination);
+                if (Directory.Exists(_root)) throw new IOException("Папка задания занята.");
+                Directory.CreateDirectory(_root);
+            }
+            _ownsRoot = true;
+            if (_request.WorkInDestination) _progress("Временные файлы", _root);
             using (new FileStream(Path.Combine(_request.Destination, _job.Id + ".tmp"), FileMode.CreateNew,
                 FileAccess.Write, FileShare.None, 4096, FileOptions.DeleteOnClose)) { }
             if (_request.CurrentProject)
@@ -219,7 +228,7 @@ namespace Company.EplAddin.ProjectConverter
             if (!File.Exists(path))
             {
                 if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
-                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.9 и лицензию.");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.10 и лицензию.");
             }
             var reply = EplanProcessLauncher.Read<WorkerReply>(path);
             if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
@@ -312,6 +321,17 @@ namespace Company.EplAddin.ProjectConverter
             _timer.Dispose();
             try
             {
+                if (_process != null && !_process.HasExited) Cancel();
+                else if (_ownsRoot && Directory.Exists(_root))
+                {
+                    if (_workerPending || DirectHelper.NeedsReview(_root))
+                        _result.Message += " Рабочая папка сохранена для диагностики. " + _root;
+                    else DeleteJobDirectory(_root, _root);
+                }
+            }
+            catch (Exception error) { _result.Message += " Не удалось очистить рабочую папку " + _root + ". " + error.Message; }
+            try
+            {
                 string directory = _result.Success ? _request.Destination : Path.Combine(ConverterLog.DataDirectory, "reports");
                 Directory.CreateDirectory(directory);
                 string path = Path.Combine(directory, _output + ".html");
@@ -321,14 +341,6 @@ namespace Company.EplAddin.ProjectConverter
                 _result.ReportPath = path;
             }
             catch (Exception error) { _result.Message += " Отчёт не записан. " + error.Message; }
-            try
-            {
-                if (_process != null && !_process.HasExited) Cancel();
-                else if (Directory.Exists(_root) && (_workerPending || DirectHelper.NeedsReview(_root)))
-                    _result.Message += " Рабочая папка сохранена для диагностики. " + _root;
-                else if (Directory.Exists(_root)) DeleteJobDirectory(_root, _root);
-            }
-            catch (Exception error) { _result.Message += " Не удалось очистить рабочую папку. " + error.Message; }
             finally
             {
                 if (_process != null) _process.Dispose();

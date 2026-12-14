@@ -19,11 +19,12 @@ namespace Company.EplAddin.ProjectConverter
         private readonly string _folder;
         private readonly Action<string, string> _progress;
 
-        internal EplanConversionApi(WorkerTicket job, WorkerReply reply, Action<string, string> progress)
+        internal EplanConversionApi(WorkerTicket job, WorkerReply reply, Action<string, string> progress,
+            OfflinePreparation prepared = null)
         {
             _job = job;
             _reply = reply;
-            _folder = EplanProcessLauncher.Folder(job.Id);
+            _folder = prepared == null ? EplanProcessLauncher.Folder(job.Id) : prepared.WorkingDirectory;
             _progress = progress;
             CheckLicense();
         }

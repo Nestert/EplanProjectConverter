@@ -63,6 +63,8 @@ namespace Company.EplanProjectConverter.Core
                 throw new InvalidOperationException("Недопустимое направление конвертации.");
             if (request.Offline && !string.IsNullOrEmpty(request.HelperFolder))
                 throw new InvalidOperationException("Автономная конвертация исключает передачу архива помощнику.");
+            if (request.WorkInDestination && (!request.Offline || host != "2023"))
+                throw new InvalidOperationException("Временные файлы рядом с результатом доступны только для автономного импорта в 2023.");
             if (request.Direct && !installed.Contains("2026") && string.IsNullOrWhiteSpace(request.HelperFolder))
                 throw new InvalidOperationException("Для чтения обычного архива нужен EPLAN 2026 на этом ПК или помощник через общую папку.");
             if (!installed.Contains(request.TargetVersion))
@@ -72,9 +74,14 @@ namespace Company.EplanProjectConverter.Core
             if (!IsAbsolute(request.SourcePath) ||
                 !string.Equals(Path.GetExtension(request.SourcePath), request.CurrentProject ? ".elk" : ".zw1", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Укажите текущий проект или одну резервную копию .zw1.");
-            if (!IsAbsolute(request.Destination))
+            ValidateDestination(request.Destination);
+        }
+
+        internal static void ValidateDestination(string destination)
+        {
+            if (!IsAbsolute(destination))
                 throw new InvalidOperationException("Укажите полный путь к папке результата.");
-            string folder = Path.GetFullPath(request.Destination).TrimEnd('\\') + "\\";
+            string folder = Path.GetFullPath(destination).TrimEnd('\\') + "\\";
             if (folder.IndexOf(".edb\\", StringComparison.OrdinalIgnoreCase) >= 0)
                 throw new InvalidOperationException("Нельзя сохранять результат в базе проекта EPLAN.");
         }

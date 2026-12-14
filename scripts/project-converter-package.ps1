@@ -5,7 +5,7 @@ function Assert-ConverterBinaries {
 
     foreach ($name in 'Company.EplAddin.ProjectConverter.dll', 'Company.EplanProjectConverter.Core.dll') {
         $file = Get-Item -LiteralPath (Join-Path $Bin $name) -ErrorAction Stop
-        if ($file.VersionInfo.Comments -ne "EPLAN $EplanVersion" -or $file.VersionInfo.FileVersion -ne '1.3.0.9') {
+        if ($file.VersionInfo.Comments -ne "EPLAN $EplanVersion" -or $file.VersionInfo.FileVersion -ne '1.3.0.10') {
             throw "Project Converter binary version mismatch in $file"
         }
     }

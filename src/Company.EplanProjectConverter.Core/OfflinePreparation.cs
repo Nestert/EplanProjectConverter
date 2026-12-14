@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Threading;
 
 namespace Company.EplanProjectConverter.Core
@@ -15,6 +17,47 @@ namespace Company.EplanProjectConverter.Core
         private readonly string _exchangeHash;
         private readonly NativeModelIndex _index;
         private int _used;
+
+        public string WorkingDirectory { get { return _root; } }
+
+        // Reserve a fresh directory without inheriting read access from the output folder.
+        // Moving an empty sibling fails atomically if another job already owns the name.
+        public static string ReserveWorkspace(string destination, string id)
+        {
+            Guid parsed;
+            if (!Guid.TryParseExact(id, "N", out parsed) || parsed.ToString("N") != id)
+                throw new InvalidOperationException("Неверный номер задания.");
+            ConversionCoordinator.ValidateDestination(destination);
+            var parent = new DirectoryInfo(destination);
+            var drive = new DriveInfo(parent.Root.FullName);
+            if (drive.DriveType != DriveType.Fixed || drive.DriveFormat != "NTFS")
+                throw new IOException("Для временных файлов выберите локальный диск NTFS.");
+            for (var current = parent; current != null; current = current.Parent)
+            {
+                if (current.Exists && (current.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("В пути временной папки обнаружена ссылка.");
+            }
+            parent.Create();
+            string root = Path.Combine(parent.FullName, id);
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(true, false);
+            using (var identity = WindowsIdentity.GetCurrent())
+                security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None, AccessControlType.Allow));
+            string staging = Path.Combine(parent.FullName, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(staging, security);
+            try
+            {
+                Directory.Move(staging, root);
+                return root;
+            }
+            catch
+            {
+                Directory.Delete(staging, false);
+                throw;
+            }
+        }
 
         private OfflinePreparation(WorkerTicket job, string root, NativeModelIndex index)
         {

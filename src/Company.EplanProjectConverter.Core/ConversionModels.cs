@@ -6,6 +6,7 @@ namespace Company.EplanProjectConverter.Core
     {
         public string HelperFolder { get; set; }
         public bool Offline { get; set; }
+        public bool WorkInDestination { get; set; }
         public bool Direct
         {
             get { return !Offline && !CurrentProject && !PrepareTransfer && !TransferInput && SourceVersion == "2026" && TargetVersion == "2023"; }
