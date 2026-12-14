@@ -107,13 +107,14 @@ namespace Company.EplAddin.ProjectConverter
         private string _transferIndex;
         private string _transferHash;
 
-        private static string TransferIndex(Project project)
+        private static TransferSummary TransferIndex(Project project)
         {
             using (var finder = new DMObjectsFinder(project))
             {
                 var functions = finder.GetFunctions(null, true).Where(f => !f.IsTransient || !f.IsTemplate);
                 var connections = finder.GetConnections(null).Count(c => !c.IsTransient || !c.IsTemplate);
-                return ProjectSnapshot.Digest(Pages(project), ProjectSnapshot.PageIndex(functions.Select(f => f.Name)), connections);
+                return new TransferSummary { Pages = Pages(project),
+                    Functions = ProjectSnapshot.PageIndex(functions.Select(f => f.Name)), Connections = connections };
             }
         }
 
@@ -158,7 +159,8 @@ namespace Company.EplAddin.ProjectConverter
                 var project = manager.OpenProject(Source, ProjectManager.OpenMode.ReadOnly, false);
                 try
                 {
-                    _transferIndex = TransferIndex(project);
+                    _reply.ExportSummary = TransferIndex(project);
+                    _transferIndex = _reply.ExportSummary.Fingerprint();
                     using (var writer = new Export()) writer.PXFProject(project, epj, true, true);
                 }
                 finally { project.Close(); }
@@ -208,8 +210,15 @@ namespace Company.EplAddin.ProjectConverter
                     ConverterLog.Info("inspect.open", "ok");
                     if (_job.PreparedCopy && Pages(project) != _job.SourcePages)
                         throw new InvalidOperationException("Список страниц отличается от открытого исходного проекта.");
-                    if (_transferIndex != null && TransferIndex(project) != _transferIndex)
-                        throw new InvalidOperationException("Изменились страницы, обозначения функций или число соединений.");
+                    if (_transferIndex != null)
+                    {
+                        var differences = TransferIndex(project).Compare(_transferIndex, _job.ExportSummary ?? _reply.ExportSummary);
+                        if (differences.Count > 0)
+                        {
+                            _reply.Differences.AddRange(differences);
+                            throw new InvalidOperationException("Проект не совпадает с данными экспорта. Архив не выдан.");
+                        }
+                    }
                     var snapshot = EplanSnapshotReader.Capture(project, _offlineIndex);
                     ConverterLog.Info("inspect.snapshot", "complete");
                     return snapshot;

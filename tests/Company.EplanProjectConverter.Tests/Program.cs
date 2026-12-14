@@ -83,6 +83,8 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Long article references and table identity", NativeRecordTests.LongReference);
             tests.Run("Native object records and compressed continuations", NativeRecordTests.Run);
             tests.Run("Ordinary 2026 backup from 2023", Direct);
+            tests.Run("Local imports require the correct EPJ source", LocalImport);
+            tests.Run("Transfer details must match the package fingerprint", TransferDetails);
             tests.Run("Offline job runs in 2023 alone", Offline);
             tests.Run("Prepared import is bound to one synchronous action on the same thread", LocalAction);
             tests.Run("Offline preparation rejects wrong phases, tampering and cancellation", Preparation);
@@ -330,6 +332,47 @@ namespace Company.EplanProjectConverter.Tests
                 Assert.True(rejected && !Directory.Exists(Path.Combine(root, "exchange")), "No EPJ from import ticket");
             }
             finally { Directory.Delete(root, true); }
+        }
+
+        private static void LocalImport()
+        {
+            var job = new WorkerTicket { Phase = "offline", SourceVersion = "2026", TargetVersion = "2023",
+                ProjectName = "Test", InputHash = new string('1', 64) };
+            Assert.True(job.ValidLocalImport("2023", true) && !job.ValidLocalImport("2023", false), "Offline requires preparation");
+            job.Phase = "export";
+            Assert.True(!job.ValidLocalImport("2026", false), "Export cannot be dispatched as import");
+            job.Phase = "import";
+            Assert.True(!job.ValidLocalImport("2023", false), "No package digest");
+            job.PayloadHash = new string('2', 64);
+            Assert.True(job.ValidLocalImport("2023", false) && !job.ValidLocalImport("2023", true), "Only packaged EPJ");
+            Assert.True(!job.ValidLocalImport("2026", false), "Wrong platform");
+            job.Phase = "target";
+            job.TransferInput = true;
+            Assert.True(!job.ValidLocalImport("2023", false), "Prepared archives use their own worker");
+        }
+
+        private static void TransferDetails()
+        {
+            string pages = ProjectSnapshot.PageIndex(new[] { "1", "2" });
+            string functions = ProjectSnapshot.PageIndex(new[] { "K1", "K1" });
+            var source = new TransferSummary { Pages = pages, Functions = functions, Connections = 963 };
+            var actual = new TransferSummary { Pages = pages, Functions = functions, Connections = 964 };
+            string expected = ProjectSnapshot.Digest(pages, functions, 963);
+            Assert.Equal(expected, source.Fingerprint(), "Legacy index");
+            Assert.Equal(0, source.Compare(expected, null).Count, "Legacy match");
+            Assert.Equal("Соединения — 963 → 964", actual.Compare(expected, source).Single(), "Only connections");
+            actual.Pages = ProjectSnapshot.PageIndex(new[] { "2", "3" });
+            actual.Functions = ProjectSnapshot.PageIndex(new[] { "K1" });
+            Assert.Equal(3, actual.Compare(expected, source).Count, "All changed sections");
+            var fallback = actual.Compare(expected, null).Single();
+            Assert.Equal(fallback, actual.Compare(expected, actual).Single(), "Forged summary cannot authorize or describe differences");
+            Assert.Equal(0, source.Compare(expected, actual).Count, "Extra diagnostics cannot change a match");
+
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var reply = json.Deserialize<WorkerReply>(json.Serialize(new WorkerReply { ExportSummary = source }));
+            var ticket = json.Deserialize<WorkerTicket>(json.Serialize(new WorkerTicket { ExportSummary = reply.ExportSummary }));
+            Assert.Equal(expected, ticket.ExportSummary.Fingerprint(), "Export reply and import job round trip");
+            Assert.True(json.Deserialize<WorkerReply>("{\"Phase\":\"export\"}").ExportSummary == null, "Old exporter");
         }
 
         private static void Direct()

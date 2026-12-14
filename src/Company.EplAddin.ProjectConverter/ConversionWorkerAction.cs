@@ -49,9 +49,9 @@ namespace Company.EplAddin.ProjectConverter
             }
         }
 
-        internal static WorkerReply RunPrepared(WorkerTicket ticket, Action<string, string> progress, OfflinePreparation prepared)
+        internal static WorkerReply RunLocalImport(WorkerTicket ticket, Action<string, string> progress, OfflinePreparation prepared)
         {
-            if (prepared == null || ticket.Phase != "offline" || !ticket.ValidFor(ConversionService.HostVersion))
+            if (!ticket.ValidLocalImport(ConversionService.HostVersion, prepared != null))
                 throw new InvalidOperationException("Неверное задание импорта.");
             return OfflineAction.Dispatch(() => Run(ticket, progress, prepared), token =>
             {
@@ -61,7 +61,7 @@ namespace Company.EplAddin.ProjectConverter
             });
         }
 
-        internal static WorkerReply Run(WorkerTicket ticket, Action<string, string> progress, OfflinePreparation prepared = null)
+        private static WorkerReply Run(WorkerTicket ticket, Action<string, string> progress, OfflinePreparation prepared = null)
         {
             var reply = new WorkerReply { Id = ticket.Id, Version = ConversionService.HostVersion, Phase = ticket.Phase,
                 Differences = new List<string>() };

@@ -38,8 +38,14 @@ namespace Company.EplanProjectConverter.Core
     // Only data, never project handles, cross the process boundary.
     public sealed class WorkerTicket
     {
+        public TransferSummary ExportSummary { get; set; }
         public string InputHash { get; set; }
         public string PayloadHash { get; set; }
+
+        public bool ValidLocalImport(string version, bool prepared)
+        {
+            return Phase == (prepared ? "offline" : "import") && ValidFor(version);
+        }
 
         public bool ValidFor(string version)
         {
@@ -69,6 +75,7 @@ namespace Company.EplanProjectConverter.Core
 
     public sealed class WorkerReply
     {
+        public TransferSummary ExportSummary { get; set; }
         public int MissingViewSources { get; set; }
         public string InputHash { get; set; }
         public string PayloadHash { get; set; }
@@ -80,5 +87,35 @@ namespace Company.EplanProjectConverter.Core
         public bool RestoreVerified { get; set; }
         public string ArchiveHash { get; set; }
         public List<string> Differences { get; set; }
+    }
+
+    // Optional diagnostics from a local exporter. The original package fingerprint
+    // remains authoritative, including for older exporters and prepared archives.
+    public sealed class TransferSummary
+    {
+        public string Pages { get; set; }
+        public string Functions { get; set; }
+        public int Connections { get; set; }
+
+        public string Fingerprint()
+        {
+            return ProjectSnapshot.Digest(Pages, Functions, Connections);
+        }
+
+        public List<string> Compare(string expected, TransferSummary source)
+        {
+            var differences = new List<string>();
+            if (Fingerprint() == expected) return differences;
+            if (source == null || source.Fingerprint() != expected)
+                differences.Add("Изменились страницы, обозначения функций или число соединений.");
+            else
+            {
+                if (Pages != source.Pages) differences.Add("Изменился список страниц.");
+                if (Functions != source.Functions) differences.Add("Изменились обозначения функций или их количество.");
+                if (Connections != source.Connections)
+                    differences.Add("Соединения — " + source.Connections + " → " + Connections);
+            }
+            return differences;
+        }
     }
 }

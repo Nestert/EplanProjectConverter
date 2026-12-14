@@ -1,14 +1,18 @@
-# EPLAN Project Converter · 1.3.0-preview.8
+# EPLAN Project Converter · 1.3.0-preview.9
 
 ## Автономный перенос обычного ZW1 из EPLAN 2026 в 2023
 
-[Скачать установочный ZIP для EPLAN 2023 x64](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.8/Company.EplanProjectConverter-1.3.0-preview.8-EPLAN2023-Release.zip) · [SHA-256](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.8/Company.EplanProjectConverter-1.3.0-preview.8-EPLAN2023-Release.zip.sha256)
+[Скачать установочный ZIP для EPLAN 2023 x64](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.9/Company.EplanProjectConverter-1.3.0-preview.9-EPLAN2023-Release.zip) · [SHA-256](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.9/Company.EplanProjectConverter-1.3.0-preview.9-EPLAN2023-Release.zip.sha256)
+
+[Скачать дополнительный ZIP для EPLAN 2026 x64](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.9/Company.EplanProjectConverter-1.3.0-preview.9-EPLAN2026-Release.zip) · [SHA-256](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.9/Company.EplanProjectConverter-1.3.0-preview.9-EPLAN2026-Release.zip.sha256)
 
 Пробная версия для ПК с EPLAN Electric P8 2023. Требуются лицензия API Extension, Windows x64, Windows PowerShell и системный `tar.exe` с поддержкой 7z. Устанавливать EPLAN 2026 или настраивать помощника не нужно.
 
-[Инструкция для второго ПК и результаты проверок](docs/release-1.3.0-preview.8.md) · [Стабильная 1.2.0](https://github.com/Nestert/EplanProjectConverter/releases/tag/v1.2.0)
+[Инструкция для второго ПК и результаты проверок](docs/release-1.3.0-preview.9.md) · [Стабильная 1.2.0](https://github.com/Nestert/EplanProjectConverter/releases/tag/v1.2.0)
 
 Проверена только сборка источника **2026.0.3.25794**. При расхождениях плагин сохраняет отчёт и блокирует выдачу архива.
+
+**Что изменилось в Preview 9.** Импорт из окна EPLAN 2023 проходит через команду платформы и при прямом обмене. Если обе локальные версии плагина обновлены, при отказе в отчёте указано, что именно изменилось при переносе — страницы, обозначения функций или число соединений. Для старого экспортёра, помощника и подготовленного архива сообщение остаётся общим. ZIP для 2026 нужен на стороне экспорта при прямом обмене, для помощника и подготовки архивов. Для автономного переноса достаточно ZIP для 2023.
 
 В Preview 8 добавлена проверка порядка и выводов жил, записанных внутри кабеля. В обмен добавляется отдельный экран без конечных устройств, если в архиве есть все признаки такой записи. В пакет вошли средства проверки установки и завершения неудачного удаления. Сохранены отмена чтения, контроль маршрутов 3D и исправления ошибок 2717 и 794.
 
@@ -24,7 +28,7 @@
 1. Скачайте ZIP и соответствующий файл `.sha256` в одну папку. Проверьте сумму до распаковки. Например, для 2023 выполните в PowerShell из папки загрузки следующую команду.
 
    ```powershell
-   $zip = 'Company.EplanProjectConverter-1.3.0-preview.8-EPLAN2023-Release.zip'
+   $zip = 'Company.EplanProjectConverter-1.3.0-preview.9-EPLAN2023-Release.zip'
    $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw) -split '\s+')[0]
    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
    'SHA-256 OK'
@@ -34,11 +38,11 @@
 3. Распакуйте ZIP целиком в постоянную локальную папку. Внутри откройте `Company.EplanProjectConverter\1.3.0`. Запустите `INSTALL.cmd`. При запросе выберите лицензию, дождитесь запуска EPLAN и закройте его.
 4. Запустите EPLAN обычным ярлыком. Откройте **Плагины → Инструменты проекта → Конвертация проекта**. Дождитесь восстановления рабочей области, это может занять до 15 секунд. Оставьте распакованную папку на месте.
 
-**Проверка установки в EPLAN 2023.** После перезапуска подождите 15 секунд, пока восстановится рабочая область. Откройте [сценарий диагностики](scripts/inspect-project-converter-registration.cs) из папки `TOOLS` и выполните один раз через [Scripts → Run](https://www.eplan.help/en-us/Infoportal/Content/api/2023/Scripts.html). Регистрировать сценарий не требуется. Он читает загруженные модули и кнопки текущего сеанса без открытия проектов.
+**Проверка установки в EPLAN 2023 и 2026.** После перезапуска подождите 15 секунд, пока восстановится рабочая область. Откройте [сценарий диагностики](scripts/inspect-project-converter-registration.cs) из папки `TOOLS` и выполните один раз через [Scripts → Run](https://www.eplan.help/en-us/Infoportal/Content/api/2023/Scripts.html). Регистрировать сценарий не требуется. Он читает загруженные модули и кнопки текущего сеанса без открытия проектов.
 
 Откройте последний файл `%LocalAppData%\Company\EplanProjectConverter\logs\registration-*.txt`. При исправной установке он содержит `Modules=2`, версии и SHA-256 обеих DLL, путь к команде «Конвертация проекта» и `Buttons=1`. При установке через `INSTALL.cmd` ожидаются `AddIn=present`, `Open=present` и `Worker=present`. Если встречается `mismatch`, проверьте, что обе команды зарегистрированы из той же папки, что и модуль. При `file unavailable` проверьте доступ к файлу. Сверьте хеши с `SHA256SUMS.txt` из своего ZIP. Отсутствие последней строки означает незавершённую проверку. После удаления и перезапуска ожидаются `Modules=0`, `Buttons=0` и три строки со значением `absent`.
 
-Установщик отправляет команду и может завершиться до ответа EPLAN. Если при удалении появилось сообщение об ошибке, сохраните текст и папку пакета. Перед повторной установкой проверьте новый сеанс. Не удаляйте вручную настройки других модулей. Если все три записи остаются `present` после перезапуска, см. [порядок восстановления](docs/build.md#если-удаление-не-завершилось).
+Установщик отправляет команду и может завершиться до ответа EPLAN. Если при удалении появилось сообщение об ошибке, сохраните текст и папку пакета. Перед повторной установкой проверьте новый сеанс. Не удаляйте вручную настройки других модулей. Для EPLAN 2023.0.3.19351 предусмотрено отдельное средство. Если все три записи остаются `present` после перезапуска, см. [порядок восстановления](docs/build.md#если-удаление-не-завершилось).
 
 Для нестандартного пути установки используйте [инструкцию по регистрации](docs/build.md#регистрация).
 
@@ -99,6 +103,6 @@
 
 ## Статус версии
 
-[Что проверено в Preview 8](docs/release-1.3.0-preview.8.md) · [Сборка и тестирование](docs/build.md)
+[Что проверено в Preview 9](docs/release-1.3.0-preview.9.md) · [Сборка и тестирование](docs/build.md)
 
 Независимый проект. EPLAN и библиотеки EPLAN API в поставку не входят.

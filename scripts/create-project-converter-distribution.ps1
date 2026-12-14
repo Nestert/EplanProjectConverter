@@ -15,7 +15,7 @@ $source = Join-Path $repoRoot "artifacts\project-converter\$EplanVersion\$Config
 Assert-ConverterPackage $source $EplanVersion
 $folder = Join-Path $repoRoot 'artifacts\distribution'
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
-$name = "Company.EplanProjectConverter-1.3.0-preview.8-EPLAN$EplanVersion-$Configuration.zip"
+$name = "Company.EplanProjectConverter-1.3.0-preview.9-EPLAN$EplanVersion-$Configuration.zip"
 $zip = Join-Path $folder $name
 $stream = [IO.File]::Create($zip)
 try {

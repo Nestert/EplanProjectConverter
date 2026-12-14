@@ -16,9 +16,10 @@ Assert-ConverterBinaries $build $EplanVersion
 
 $files = 'CFG\install.xml', 'INSTALL.cmd', 'UNINSTALL.cmd', 'INSTALL-RU.txt'
 $tools = 'eplan-versions.ps1', 'project-converter-package.ps1', 'register-project-converter-debug.ps1'
+if ($EplanVersion -in '2023', '2026') { $tools += 'inspect-project-converter-registration.cs' }
 if ($EplanVersion -eq '2023') {
     $files += 'REPAIR-UNINSTALL.cmd'
-    $tools += 'inspect-project-converter-registration.cs', 'repair-project-converter-uninstall.cs', 'repair-project-converter-uninstall.ps1'
+    $tools += 'repair-project-converter-uninstall.cs', 'repair-project-converter-uninstall.ps1'
 }
 $binaries = 'Company.EplAddin.ProjectConverter.dll', 'Company.EplanProjectConverter.Core.dll'
 if ($Configuration -eq 'Debug') {

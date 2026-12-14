@@ -180,9 +180,7 @@ namespace Company.EplAddin.ProjectConverter
                     // Both paths import an EPJ. The older platform never opens the 2026 database.
                     _workerPending = true;
                     if (prepared != null) _progress("Подготовка EPJ", "Выполнено");
-                    var local = _job.Phase == "offline"
-                        ? ConversionWorkerAction.RunPrepared(_job, _progress, prepared)
-                        : ConversionWorkerAction.Run(_job, _progress);
+                    var local = ConversionWorkerAction.RunLocalImport(_job, _progress, prepared);
                     AcceptReply(local, version);
                     _workerPending = false;
                 }
@@ -221,7 +219,7 @@ namespace Company.EplAddin.ProjectConverter
             if (!File.Exists(path))
             {
                 if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
-                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.8 и лицензию.");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.9 и лицензию.");
             }
             var reply = EplanProcessLauncher.Read<WorkerReply>(path);
             if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
@@ -242,6 +240,7 @@ namespace Company.EplAddin.ProjectConverter
                 throw new IOException("Ответ относится к другому архиву.");
             if (_job.Phase == "export")
             {
+                _job.ExportSummary = reply.ExportSummary;
                 BeginImport(reply.PayloadHash);
                 return;
             }
