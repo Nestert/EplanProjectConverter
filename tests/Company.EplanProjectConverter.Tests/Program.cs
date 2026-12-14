@@ -50,6 +50,7 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("No archive before second verification", Publish);
             tests.Run("Cancellation and incomplete work", Cancel);
             tests.Run("Safe diagnostic report", Report);
+            tests.Run("Source view warnings by page, including repeated IDs", NativeRecordTests.SourceViewReport);
             tests.Run("Archive metadata", Formats);
             tests.Run("Restore missing attachments, reject conflicts", Attachments);
 #if !CONVERTER_PROBE
@@ -78,6 +79,7 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Retain cable assignment and wire data on connected paths", NativeRecordTests.WireProperties);
             tests.Run("Ordered route points and segments survive import", NativeRecordTests.RoutingPath);
             tests.Run("Explain jumper changes only for uniquely paired connections", NativeRecordTests.JumperChanges);
+            tests.Run("Reject ambiguous feedthrough explanations", NativeRecordTests.AmbiguousFeedthroughs);
             tests.Run("Explain feedthrough changes without accepting split or ambiguous paths", NativeRecordTests.ConnectionChanges);
             tests.Run("Instance 2717 reference arrays and repeated scalar fields", NativeRecordTests.ReferenceArray2717);
             tests.Run("Nested dimension text and units", NativeRecordTests.DimensionText);

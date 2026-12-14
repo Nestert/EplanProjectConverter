@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Linq;
+using System.Xml.Linq;
 
 namespace Company.EplanProjectConverter.Core
 {
@@ -21,6 +23,39 @@ namespace Company.EplanProjectConverter.Core
         public string Destination { get; set; }
     }
 
+    // These IDs identify source records only. Do not retain the page XML or treat them as target IDs.
+    public sealed class ViewSourceIssue
+    {
+        public readonly string PageId, PageLabel, Parent, Part, Connection;
+
+        public ViewSourceIssue(string owner, string label, string parent, string part, string connection)
+        {
+            PageId = owner;
+            PageLabel = string.IsNullOrEmpty(label) ? owner : label + " (" + owner + ")";
+            Parent = parent;
+            Part = part;
+            Connection = connection;
+        }
+
+        public static string Label(XElement page)
+        {
+            var structure = page == null ? null : page.Element("P49");
+            var labels = new List<string>();
+            if (structure != null)
+            {
+                var number = (string)structure.Attribute("P11012");
+                var sub = (string)structure.Attribute("P11013");
+                var location = string.Join(" · ", structure.Attributes()
+                    .Where(a => a.Name != "P11012" && a.Name != "P11013" && !string.IsNullOrWhiteSpace(a.Value))
+                    .Select(a => a.Value));
+                if (!string.IsNullOrWhiteSpace(number)) labels.Add("Лист " + number);
+                if (!string.IsNullOrWhiteSpace(sub)) labels.Add("Подлист " + sub);
+                if (location.Length > 0) labels.Add(location);
+            }
+            return string.Join(" · ", labels);
+        }
+    }
+
     public sealed class ConversionResult
     {
         public ConversionResult()
@@ -33,6 +68,7 @@ namespace Company.EplanProjectConverter.Core
         public string Message { get; set; }
         public string ArchivePath { get; set; }
         public string ReportPath { get; set; }
+        public ViewSourceIssue[] ViewIssues { get; set; }
         public List<string> Differences { get; set; }
     }
 

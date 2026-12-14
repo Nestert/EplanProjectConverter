@@ -427,6 +427,39 @@ namespace Company.EplanProjectConverter.Tests
             Assert.Equal(" мм", (string)child.Attribute("A1732"), "Dimension unit after prefix");
         }
 
+        public static void SourceViewReport()
+        {
+            var a = XElement.Parse("<O4 A1='4/1'><P49 P1200='A&amp;B' P11012='8' P11013='2'/></O4>");
+            var b = XElement.Parse("<O4 A1='4/2'><P49 P1200='&lt;script&gt;' P11012='8'/></O4>");
+            var result = new ConversionResult { ViewIssues = new[]
+            {
+                new ViewSourceIssue("4/2", ViewSourceIssue.Label(b), "190/22", "191/50", "166/12"),
+                new ViewSourceIssue("4/1", ViewSourceIssue.Label(a), "190/20", "191/51", "166/12"),
+                new ViewSourceIssue("4/1", ViewSourceIssue.Label(a), "190/21", "191/52", "166/13")
+            }};
+            var request = new ConversionRequest { Offline = true };
+            var html = ConversionReport.Html(request, result);
+            Assert.Contains("Ссылок — 3", html, "All references, even with repeated sources");
+            Assert.Contains("разных соединений — 2", html, "Unique unresolved sources");
+            Assert.Contains("Лист 8 · Подлист 2 · A&B (4/1)", System.Net.WebUtility.HtmlDecode(html), "Sheet and subpage");
+            Assert.Contains("A&amp;B", html, "Escape location");
+            Assert.Contains("&lt;script&gt; (4/2)", html, "Same sheet number, different structure");
+            Assert.True(!html.Contains("<script>") && html.IndexOf("(4/1)") < html.IndexOf("(4/2)"), "Priority and escaping");
+            Assert.Contains("190/20", html, "View");
+            Assert.Contains("191/51", html, "View part");
+            Assert.Contains("166/12", html, "Unresolved reference");
+            Assert.True(result.Differences.Count == 0, "Source warnings are separate from conversion changes");
+            Assert.True(!ConversionReport.Html(request, new ConversionResult()).Contains("Ссылок —"), "No issues");
+            Assert.True(!ConversionReport.Html(new ConversionRequest(), result).Contains("191/51"), "Only offline input");
+            var unknown = new ViewSourceIssue("4/7", null, "<img>", "191/4", "166/1");
+            result.ViewIssues = Enumerable.Repeat(unknown, 501).ToArray();
+            html = ConversionReport.Html(request, result);
+            Assert.Contains("Ссылок — 501", html, "Totals before truncation");
+            Assert.Contains("Показаны первые 500", html, "Explicit truncation");
+            Assert.Contains("4/7", html, "Unknown page uses source owner");
+            Assert.Equal(500, html.Split(new[] { "&lt;img&gt;" }, StringSplitOptions.None).Length - 1, "Bounded details");
+        }
+
         public static void ViewSource()
         {
             var connections = new System.Collections.Generic.Dictionary<string, string> { { "166/12", "path" } };
@@ -794,7 +827,17 @@ namespace Company.EplanProjectConverter.Tests
             var other = TestLink(3, 10, 0, 20, 0, 0);
             old.Fields.SetAttributeValue("A1383", "7");
             replacement.Fields.SetAttributeValue("A1383", "10");
+            foreach (var wire in new[] { old, replacement })
+            {
+                wire.Fields.SetAttributeValue("A1381", "4");
+                wire.Fields.SetAttributeValue("A1382", "1");
+            }
+            old.Fields.Add(new XElement("P11", new XAttribute("P31017", "533")));
+            replacement.Fields.Add(new XElement("P11", new XAttribute("P31017", "510")));
             var single = NativeModelIndex.ConnectionChanges(new[] { old }, new[] { replacement, other }).First();
+            Assert.Contains("4/1/7 → 4/1/10", single, "Identify definition fields");
+            Assert.Contains("31017", single, "Explain accompanying layer change");
+            Assert.Contains("533 → 510", single, "Identify layer values");
             Assert.True(single.Contains("18/2") && single.Contains("определение"), "Prefer exact pins");
             var moved = NativeModelIndex.ConnectionChanges(new[] { old }, new[] { other }).First();
             Assert.True(moved.Contains("индексы выводов"), "Changed pin assignment");
@@ -802,6 +845,31 @@ namespace Company.EplanProjectConverter.Tests
                 .First().Contains("Отличия"), "Multiple candidate replacements");
             Assert.True(!NativeModelIndex.ConnectionChanges(new[] { old, old }, new[] { replacement })
                 .First().Contains("Отличия"), "Multiple candidate originals");
+        }
+
+        public static void AmbiguousFeedthroughs()
+        {
+            var original = TestLink(1, 10, 2, 20, 4, 30);
+            var parallel = TestLink(2, 10, 2, 20, 4, 30);
+            var sharedEnd = TestLink(3, 10, 2, 40, 6, 30);
+            var first = TestLink(4, 30, 0, 20, 4, 0);
+            var second = TestLink(5, 30, 1, 10, 2, 0);
+            var third = TestLink(6, 30, 2, 40, 6, 0);
+            var direct = TestLink(7, 10, 2, 20, 4, 0);
+            Action<NativeConnection[], NativeConnection[]> ambiguous = (before, after) =>
+            {
+                var lines = NativeModelIndex.ConnectionChanges(before, after).ToArray();
+                Assert.Equal(before.Length + after.Length, lines.Length, "Every unmatched record still reported");
+                Assert.True(!lines.Any(s => s.Contains("разделено") || s.Contains("отсутствует механический проход")),
+                    "Cannot assign the same replacement to multiple originals or choose between split and direct");
+            };
+            ambiguous(new[] { original, parallel }, new[] { first, second });
+            ambiguous(new[] { original, sharedEnd }, new[] { first, second, third });
+            ambiguous(new[] { original, TestLink(8, 10, 2, 20, 4, 50) }, new[] { direct });
+            ambiguous(new[] { original }, new[] { direct, first, second });
+            var otherPin = TestLink(9, 10, 3, 40, 6, 30);
+            Assert.True(NativeModelIndex.ConnectionChanges(new[] { original, otherPin }, new[] { first, second })
+                .First().Contains("разделено"), "Another pin on the same device is not a competing path");
         }
 
         public static void ConnectionChanges()

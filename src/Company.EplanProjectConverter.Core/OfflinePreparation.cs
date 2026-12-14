@@ -19,6 +19,7 @@ namespace Company.EplanProjectConverter.Core
         private int _used;
 
         public string WorkingDirectory { get { return _root; } }
+        public ViewSourceIssue[] ViewIssues { get { return _index.ViewIssues; } }
 
         // Reserve a fresh directory without inheriting read access from the output folder.
         // Moving an empty sibling fails atomically if another job already owns the name.

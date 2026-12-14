@@ -16,6 +16,10 @@ namespace Company.EplanProjectConverter.Core
         private readonly List<PathDetail> _paths = new List<PathDetail>();
         private readonly Dictionary<string, string> _missingViewSources = new Dictionary<string, string>();
 
+        private ViewSourceIssue[] _viewIssues = new ViewSourceIssue[0];
+
+        public ViewSourceIssue[] ViewIssues { get { return (ViewSourceIssue[])_viewIssues.Clone(); } }
+
         public int MissingViewSourceCount { get { return _missingViewSources.Count; } }
 
         public string MissingViewSource(string key)
@@ -166,7 +170,7 @@ namespace Company.EplanProjectConverter.Core
             internal readonly int StartPin, EndPin;
 
             private readonly string[] _wire;
-            private readonly string _definition, _route, _shieldIdentity;
+            private readonly string _definition, _route, _shieldIdentity, _layer;
 
             internal PathDetail(NativeConnection link)
             {
@@ -179,7 +183,11 @@ namespace Company.EplanProjectConverter.Core
                     _shieldIdentity = Key;
                     Key = ProjectSnapshot.Digest(_shieldIdentity, Identity(link.Fields, "A221"));
                 }
-                _definition = Identity(link.Fields, "A1381", "A1382", "A1383");
+                _definition = string.Join("/", new[] { "A1381", "A1382", "A1383" }
+                    .Select(name => (string)link.Fields.Attribute(name) ?? "—"));
+                // Autoconnecting line layers are graphical. Only explain an already unmatched pair.
+                var properties = link.Fields.Element("P11");
+                _layer = properties == null ? null : (string)properties.Attribute("P31017");
                 Id = (string)link.Fields.Attribute("A1");
                 Kind = link.Fields.Name.LocalName;
                 Source = link.Source;
@@ -195,6 +203,19 @@ namespace Company.EplanProjectConverter.Core
                 if (Source == via && Target == end && EndPin == point) return StartPin;
                 if (Target == via && Source == end && StartPin == point) return EndPin;
                 return null;
+            }
+
+            private bool SameEnds(PathDetail path)
+            {
+                return path.Source == Source && path.Target == Target && path.StartPin == StartPin && path.EndPin == EndPin;
+            }
+
+            private bool CouldUse(PathDetail candidate)
+            {
+                if (Kind != candidate.Kind) return false;
+                if (SameEnds(candidate)) return true;
+                return Via != null && (candidate.PinAt(Via, Source, StartPin).HasValue ||
+                    candidate.PinAt(Via, Target, EndPin).HasValue);
             }
 
             private bool SameObjects(PathDetail path)
@@ -226,7 +247,10 @@ namespace Company.EplanProjectConverter.Core
                         var differences = new List<string>();
                         if (StartPin != other.StartPin || EndPin != other.EndPin)
                             differences.Add("индексы выводов [" + other.StartPin + "] → [" + other.EndPin + "]");
-                        if (_definition != other._definition) differences.Add("определение соединения");
+                        if (_definition != other._definition)
+                            differences.Add("определение соединения " + _definition + " → " + other._definition);
+                        if (_layer != other._layer)
+                            differences.Add("слой линии автосоединения (31017) " + (_layer ?? "нет") + " → " + (other._layer ?? "нет"));
                         if (_route != other._route) differences.Add("маршрут 3D");
                         if (_wire[WireFields.Length] != other._wire[WireFields.Length])
                             differences.Add("обозначение или структура кабеля");
@@ -239,15 +263,19 @@ namespace Company.EplanProjectConverter.Core
                 if (Via == null || Source == null || Target == null || Source == Target ||
                     Via == Source || Via == Target) return "";
                 var candidates = added.Where(p => p.Kind == Kind && p.Via == null).ToArray();
-                var direct = candidates.Where(p => p.Source == Source && p.Target == Target &&
-                    p.StartPin == StartPin && p.EndPin == EndPin).Take(2).ToArray();
-                if (direct.Length == 1)
-                    return ". В " + direct[0].Id + " сохранены оба вывода, отсутствует механический проход.";
-                if (direct.Length > 1) return "";
+                var direct = candidates.Where(SameEnds).Take(2).ToArray();
                 var first = candidates.Where(p => p.PinAt(Via, Source, StartPin).HasValue).Take(2).ToArray();
                 var last = candidates.Where(p => p.PinAt(Via, Target, EndPin).HasValue).Take(2).ToArray();
+                // A unique match in the target is insufficient when two missing paths could use it.
+                if (direct.Length != 0)
+                {
+                    if (direct.Length > 1 || (first.Length != 0 && last.Length != 0) ||
+                        missing.Any(p => p != this && p.CouldUse(direct[0]))) return "";
+                    return ". В " + direct[0].Id + " сохранены оба вывода, отсутствует механический проход.";
+                }
                 if (first.Length != 1 || last.Length != 1 ||
-                    first[0].PinAt(Via, Source, StartPin) == last[0].PinAt(Via, Target, EndPin)) return "";
+                    first[0].PinAt(Via, Source, StartPin) == last[0].PinAt(Via, Target, EndPin) ||
+                    missing.Any(p => p != this && (p.CouldUse(first[0]) || p.CouldUse(last[0])))) return "";
                 return ". В целевой модели соединение разделено на " + first[0].Id + " и " + last[0].Id +
                     ". Проверьте механический проход.";
             }
@@ -457,6 +485,20 @@ namespace Company.EplanProjectConverter.Core
             result.Capture(source.Pages, source.Functions, source.Connections, source.InterruptionPoints,
                 source.Potentials, source.Forms.Select(FormKey), source.Instances,
                 source.Parts.Articles, source.Parts.References);
+            if (result.MissingViewSourceCount > 0)
+            {
+                var pages = source.Pages.ToDictionary(p => (string)p.Attribute("A1"), ViewSourceIssue.Label);
+                var issues = new List<ViewSourceIssue>();
+                foreach (var item in source.Instances.Where(x => x.Kind == 191))
+                {
+                    string connection = result.MissingViewSource(item.Key);
+                    if (connection == null) continue;
+                    string label;
+                    pages.TryGetValue(item.Owner ?? "", out label);
+                    issues.Add(new ViewSourceIssue(item.Owner, label, item.Parent, item.Key, connection));
+                }
+                result._viewIssues = issues.ToArray();
+            }
             return result;
         }
 

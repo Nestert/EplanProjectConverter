@@ -190,6 +190,7 @@ namespace Company.EplAddin.ProjectConverter
                     _workerPending = true;
                     if (prepared != null) _progress("Подготовка EPJ", "Выполнено");
                     var local = ConversionWorkerAction.RunLocalImport(_job, _progress, prepared);
+                    if (prepared != null) _result.ViewIssues = prepared.ViewIssues;
                     AcceptReply(local, version);
                     _workerPending = false;
                 }
@@ -228,7 +229,7 @@ namespace Company.EplAddin.ProjectConverter
             if (!File.Exists(path))
             {
                 if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
-                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.11 и лицензию.");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.12 и лицензию.");
             }
             var reply = EplanProcessLauncher.Read<WorkerReply>(path);
             if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
@@ -316,7 +317,7 @@ namespace Company.EplAddin.ProjectConverter
                 " SHA-256 " + reply.ArchiveHash;
             if (_request.Offline && reply.MissingViewSources > 0)
                 _result.Message += " Внимание! В исходном архиве есть ссылки модельных видов на отсутствующие соединения (" +
-                    reply.MissingViewSources + "). Ссылки сохранены. Проверьте модельные виды перед использованием.";
+                    reply.MissingViewSources + "). Ссылки сохранены. Проверьте модельные виды по списку листов в HTML-отчёте.";
         }
 
         private void Finish()
