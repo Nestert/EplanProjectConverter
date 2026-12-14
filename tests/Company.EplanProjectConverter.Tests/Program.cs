@@ -20,6 +20,8 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Archive metadata", Formats);
             tests.Run("Restore missing attachments, reject conflicts", Attachments);
 #if !CONVERTER_PROBE
+            tests.Run("Ordinary 2026 backup from 2023", Direct);
+            tests.Run("Shared folder round trip and integrity", Exchange);
             tests.Run("Prepared transfer between two computers", Transfer);
             tests.Run("Semantic snapshot checks", SnapshotTests.Run);
 #endif
@@ -105,6 +107,66 @@ namespace Company.EplanProjectConverter.Tests
             cancelled.RecordRestore(new string[0]);
             cancelled.Cancel();
             Assert.True(!cancelled.Passed, "Published cancelled job");
+        }
+
+        private static void Direct()
+        {
+            var r = new ConversionRequest { SourceVersion = "2026", TargetVersion = "2023",
+                SourcePath = @"C:\jobs\plain.zw1", Destination = @"C:\out" };
+            Assert.True(r.Direct, "Plain backup should select automatic export");
+            ConversionCoordinator.Validate(r, "2023", new[] { "2023", "2026" });
+            Reject(delegate { ConversionCoordinator.Validate(r, "2023", new[] { "2023" }); });
+            r.HelperFolder = @"\\server\trusted";
+            ConversionCoordinator.Validate(r, "2023", new[] { "2023" });
+            var job = new WorkerTicket { Id = Guid.NewGuid().ToString("N"), Phase = "export",
+                SourceVersion = "2026", TargetVersion = "2023", ProjectName = "Test", InputHash = new string('1', 64) };
+            Assert.True(job.ValidFor("2026") && !job.ValidFor("2023"), "No 2026 database open in 2023");
+            job.Phase = "import";
+            Assert.True(!job.ValidFor("2023"), "Missing digest");
+            job.PayloadHash = new string('2', 64);
+            Assert.True(job.ValidFor("2023") && !job.ValidFor("2026"), "Target check");
+            job.Phase = "target";
+            Assert.True(!job.ValidFor("2023"), "Direct input cannot use Restore in 2023");
+            r.CurrentProject = true;
+            r.SourcePath = @"C:\jobs\test.elk";
+            Reject(delegate { ConversionCoordinator.Validate(r, "2026", new[] { "2023", "2026" }); });
+        }
+
+        private static void Exchange()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                var source = Path.Combine(dir, "input.zw1");
+                var result = Path.Combine(dir, "answer.zip");
+                File.WriteAllText(source, "native");
+                var hash = ConversionCoordinator.Hash(source);
+                var client = DirectExchange.Send(dir, Guid.NewGuid().ToString("N"), source, hash);
+                var worker = DirectExchange.Claim(dir);
+                Assert.True(worker != null && DirectExchange.Claim(dir) == null, "No second claim");
+                string tmp = Path.Combine(dir, "local.zw1");
+                worker.ReadInput(tmp);
+                Assert.Equal("native", File.ReadAllText(tmp), "Wrong input");
+                Assert.True(client.Receive(result) == null, "Premature response");
+                File.WriteAllText(tmp, "payload");
+                worker.Reply(tmp, ConversionCoordinator.Hash(tmp));
+                Assert.True(Path.GetFileName(Directory.GetFiles(dir, "*.reply").Single()).Length <= 112,
+                    "Leave room for long Windows share paths");
+                Assert.Equal(ConversionCoordinator.Hash(tmp), client.Receive(result), "Wrong answer");
+                Assert.Equal("payload", File.ReadAllText(result), "Missing answer");
+                client.Cleanup();
+                client = DirectExchange.Send(dir, Guid.NewGuid().ToString("N"), source, hash);
+                worker = DirectExchange.Claim(dir);
+                worker.Reply(tmp, ConversionCoordinator.Hash(tmp));
+                File.WriteAllText(Directory.GetFiles(dir, "*.reply").Single(), "corrupt");
+                Reject(delegate { client.Receive(result + ".other"); });
+                client.Cleanup();
+                client = DirectExchange.Send(dir, Guid.NewGuid().ToString("N"), source, hash);
+                client.Cleanup();
+                Assert.True(DirectExchange.Claim(dir) == null, "Cancelled request");
+                Assert.Equal("native", File.ReadAllText(source), "Changed source");
+            }
+            finally { Directory.Delete(dir, true); }
         }
 
         private static void Transfer()

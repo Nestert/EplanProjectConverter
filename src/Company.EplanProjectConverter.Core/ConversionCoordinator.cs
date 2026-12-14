@@ -46,9 +46,11 @@ namespace Company.EplanProjectConverter.Core
 
         public static void Validate(ConversionRequest request, string host, string[] installed)
         {
-            if (request == null || !ValidRoute(request.SourceVersion, request.TargetVersion,
+            if (request == null || !request.Direct && !ValidRoute(request.SourceVersion, request.TargetVersion,
                 request.PrepareTransfer, request.TransferInput, request.CurrentProject))
-                throw new InvalidOperationException("Недопустимое направление. Для более старой версии нужен архив, подготовленный для передачи.");
+                throw new InvalidOperationException("Недопустимое направление конвертации.");
+            if (request.Direct && !installed.Contains("2026") && string.IsNullOrWhiteSpace(request.HelperFolder))
+                throw new InvalidOperationException("Для чтения обычного архива нужен EPLAN 2026 на этом ПК или помощник через общую папку.");
             if (!installed.Contains(request.TargetVersion))
                 throw new InvalidOperationException("Не найдена целевая установка EPLAN.");
             if (request.CurrentProject && (request.SourceVersion != host || !installed.Contains(host)))

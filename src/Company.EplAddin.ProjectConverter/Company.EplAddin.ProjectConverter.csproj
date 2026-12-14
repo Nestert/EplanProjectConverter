@@ -82,6 +82,8 @@
   <ItemGroup>
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="ConversionService.cs" />
+    <Compile Include="HelperTab.cs" />
+    <Compile Include="DirectHelper.cs" />
     <Compile Include="ConversionWorkerAction.cs" />
     <Compile Include="EplanConversionApi.cs" />
     <Compile Include="EplanProcessLauncher.cs" />

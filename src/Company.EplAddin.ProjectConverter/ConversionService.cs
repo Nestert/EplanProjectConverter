@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Company.EplAddin.ProjectBackup;
 using Company.EplanProjectBackup.Core;
@@ -25,8 +26,10 @@ namespace Company.EplAddin.ProjectConverter
         private readonly string _output;
         private Process _process;
         private int _lines;
-        private bool _cancelled;
+        private volatile bool _cancelled;
+        private Task<string> _remote;
         private bool _started;
+        private bool _workerPending;
 
         public static string HostVersion { get { return EplanProcessLauncher.HostVersion; } }
         public static string[] InstalledVersions() { return EplanProcessLauncher.Installations().Keys.ToArray(); }
@@ -40,7 +43,7 @@ namespace Company.EplAddin.ProjectConverter
             _completed = completed;
             _job = new WorkerTicket
             {
-                Id = Guid.NewGuid().ToString("N"), Phase = "target",
+                Id = Guid.NewGuid().ToString("N"), Phase = request.Direct ? "export" : "target",
                 ProjectName = request.CurrentProject ? Path.GetFileNameWithoutExtension(request.SourcePath) :
                     ProjectFiles.ProjectName(request.Descriptor),
                 PrepareTransfer = request.PrepareTransfer, TransferInput = request.TransferInput,
@@ -94,6 +97,8 @@ namespace Company.EplAddin.ProjectConverter
                 string descriptor = ProjectFiles.ReadDescriptor(Path.Combine(_root, "input.zw1"));
                 if (descriptor != _request.Descriptor)
                     throw new InvalidOperationException("Описание архива изменилось. Выберите его повторно.");
+                if (_request.Direct)
+                    _job.InputHash = ConversionCoordinator.Hash(Path.Combine(_root, "input.zw1"));
                 _progress("Копирование архива", "Выполнено");
             }
             _started = true;
@@ -105,44 +110,36 @@ namespace Company.EplAddin.ProjectConverter
             _timer.Stop();
             try
             {
-                if (_process == null && _cancelled) throw new OperationCanceledException();
-                if (!_started && EplanBusyDetector.IsBusy())
+                if (_process == null && _remote == null && _cancelled) throw new OperationCanceledException();
+                bool importHere = _job.Phase == "import" && HostVersion == _job.TargetVersion;
+                if ((!_started || importHere) && EplanBusyDetector.IsBusy())
                 {
                     _timer.Start();
                     return;
                 }
                 if (!_started) Prepare();
-                string version = _job.TargetVersion;
-                WorkerReply reply;
-                if (_process == null)
+                if (_job.Phase == "export" && !string.IsNullOrWhiteSpace(_request.HelperFolder))
                 {
-                    _progress("Запуск EPLAN " + version, "Проверьте окно выбора лицензии");
-                    _process = EplanProcessLauncher.Launch(_job, version);
-                    _watch.Restart();
-                }
-                ReadProgress();
-                if (!_process.HasExited)
-                {
-                    if (_watch.Elapsed > TimeSpan.FromHours(2))
-                        throw new TimeoutException("EPLAN не ответил за два часа. Временные файлы сохранены до закрытия процесса.");
-                    _timer.Start();
+                    if (_remote == null)
+                    {
+                        _progress("Чтение через помощника EPLAN 2026", _request.HelperFolder);
+                        _remote = Task.Run(() => DirectHelper.Request(_job, _root, _request.HelperFolder, () => _cancelled));
+                    }
+                    if (!_remote.IsCompleted) { _timer.Start(); return; }
+                    BeginImport(_remote.GetAwaiter().GetResult());
+                    _remote = null;
                     return;
                 }
-                int exitCode = _process.ExitCode;
-                _process.Dispose();
-                _process = null;
-                if (_cancelled) throw new OperationCanceledException();
-                string path = Path.Combine(_root, _job.Phase + ".json");
-                if (!File.Exists(path))
-                    throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина и лицензию.");
-                reply = EplanProcessLauncher.Read<WorkerReply>(path);
-                if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
-                    throw new InvalidOperationException("Исполнитель EPLAN завершился с кодом " + exitCode);
-                if (reply == null || reply.Id != _job.Id || reply.Version != version || reply.Phase != _job.Phase)
-                    throw new InvalidOperationException("Ответ не соответствует заданию или версии EPLAN.");
-                if (reply.Differences != null) _result.Differences.AddRange(reply.Differences);
-                if (!string.IsNullOrEmpty(reply.Error)) throw new InvalidOperationException(reply.Error);
-                Publish(reply);
+                string version = _job.Phase == "export" ? _job.SourceVersion : _job.TargetVersion;
+                if (importHere)
+                {
+                    // Run only the EPJ import here. The newer database stays in the 2026 worker.
+                    _workerPending = true;
+                    var local = ConversionWorkerAction.Run(_job, _progress);
+                    AcceptReply(local, version);
+                    _workerPending = false;
+                }
+                else if (!PollWorker(version)) return;
             }
             catch (Exception error)
             {
@@ -150,6 +147,71 @@ namespace Company.EplAddin.ProjectConverter
                 _result.Message = _cancelled ? "Архив не создан." : error.Message;
             }
             Finish();
+        }
+
+        private bool PollWorker(string version)
+        {
+            if (_process == null)
+            {
+                _progress("Запуск EPLAN " + version, "Проверьте окно выбора лицензии");
+                _process = EplanProcessLauncher.Launch(_job, version);
+                _workerPending = true;
+                _watch.Restart();
+            }
+            ReadProgress();
+            if (!_process.HasExited)
+            {
+                if (_watch.Elapsed > TimeSpan.FromHours(2))
+                    throw new TimeoutException("EPLAN не ответил за два часа. Временные файлы сохранены до закрытия процесса.");
+                _timer.Start();
+                return false;
+            }
+            int exitCode = _process.ExitCode;
+            _process.Dispose();
+            _process = null;
+            if (_cancelled) throw new OperationCanceledException();
+            string path = Path.Combine(_root, _job.Phase + ".json");
+            if (!File.Exists(path))
+            {
+                if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.2.0 и лицензию.");
+            }
+            var reply = EplanProcessLauncher.Read<WorkerReply>(path);
+            if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
+                throw new InvalidOperationException("Исполнитель EPLAN завершился с кодом " + exitCode);
+            AcceptReply(reply, version);
+            _workerPending = false;
+            return reply.Phase != "export";
+        }
+
+        private void AcceptReply(WorkerReply reply, string version)
+        {
+            if (reply == null || reply.Id != _job.Id || reply.Version != version || reply.Phase != _job.Phase)
+                throw new InvalidOperationException("Ответ не соответствует заданию или версии EPLAN.");
+            if (DirectHelper.NeedsReview(_root)) throw new IOException("Требуется диагностика.");
+            if (reply.Differences != null) _result.Differences.AddRange(reply.Differences);
+            if (!string.IsNullOrEmpty(reply.Error)) throw new InvalidOperationException(reply.Error);
+            if (_request.Direct && reply.InputHash != _job.InputHash)
+                throw new IOException("Ответ относится к другому архиву.");
+            if (_job.Phase == "export")
+            {
+                BeginImport(reply.PayloadHash);
+                return;
+            }
+            if (_request.Direct && reply.PayloadHash != _job.PayloadHash)
+                throw new IOException("Ответ относится к другому пакету EPJ.");
+            Publish(reply);
+        }
+
+        private void BeginImport(string hash)
+        {
+            if (_cancelled) throw new OperationCanceledException();
+            if (!DirectExchange.IsDigest(hash) || ConversionCoordinator.Hash(Path.Combine(_root, "transfer.zip")) != hash)
+                throw new IOException("Не подтверждён пакет от EPLAN 2026.");
+            _job.PayloadHash = hash;
+            _job.Phase = "import";
+            _progress("Экспорт из EPLAN 2026", "Данные получены и проверены");
+            _timer.Start();
         }
 
         private void ReadProgress()
@@ -173,6 +235,7 @@ namespace Company.EplAddin.ProjectConverter
 
         private void Publish(WorkerReply reply)
         {
+            if (DirectHelper.NeedsReview(_root)) throw new IOException("Требуется диагностика. Архив не выдан.");
             if (!reply.UpgradeVerified || !reply.RestoreVerified || reply.Differences == null || _result.Differences.Count > 0)
                 throw new InvalidOperationException("Обнаружены расхождения или непроверенные данные. Архив не выдан.");
             string archive = Path.Combine(_root, "result.zw1");
@@ -187,9 +250,9 @@ namespace Company.EplAddin.ProjectConverter
             _result.ArchivePath = output;
             _result.Success = true;
             _result.Status = _job.PrepareTransfer ? "Готово к передаче" :
-                _job.TransferInput ? "Импортировано. Требуется сверка" : "Проверено";
+                (_job.TransferInput || _request.Direct) ? "Импортировано. Требуется сверка" : "Проверено";
             _result.Message = (_job.PrepareTransfer ? "Передайте этот .zw1 на другой компьютер. Выберите его в плагине целевой версии." :
-                _job.TransferInput ? "Архив EPLAN " + _job.TargetVersion + " восстановлен. Страницы, обозначения функций и число соединений сверены. Возможны потери при обмене EPJ. Проверьте схемы и 3D." :
+                (_job.TransferInput || _request.Direct) ? "Архив EPLAN " + _job.TargetVersion + " восстановлен. Страницы, обозначения функций и число соединений сверены. Возможны потери при обмене EPJ. Проверьте схемы и 3D." :
                 "Архив восстановлен в EPLAN " + _job.TargetVersion + ". Данные после восстановления совпадают с обновлённой копией.") +
                 " SHA-256 " + reply.ArchiveHash;
         }
@@ -211,7 +274,9 @@ namespace Company.EplAddin.ProjectConverter
             try
             {
                 if (_process != null && !_process.HasExited) Cancel();
-                else if (Directory.Exists(_root)) DeleteJobDirectory(_root);
+                else if (Directory.Exists(_root) && (_workerPending || DirectHelper.NeedsReview(_root)))
+                    _result.Message += " Рабочая папка сохранена для диагностики. " + _root;
+                else if (Directory.Exists(_root)) DeleteJobDirectory(_root, _root);
             }
             catch (Exception error) { _result.Message += " Не удалось очистить рабочую папку. " + error.Message; }
             finally
@@ -223,13 +288,19 @@ namespace Company.EplAddin.ProjectConverter
             _completed(_result);
         }
 
-        private void DeleteJobDirectory(string path)
+        internal static void DeleteJobDirectory(string root, string path)
         {
-            if (!(Path.GetFullPath(path) + "\\").StartsWith(_root + "\\", StringComparison.OrdinalIgnoreCase) ||
+            if (!(Path.GetFullPath(path) + "\\").StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) ||
                 (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Небезопасный путь временного каталога.");
-            foreach (string directory in Directory.GetDirectories(path)) DeleteJobDirectory(directory);
-            foreach (string file in Directory.GetFiles(path)) File.Delete(file);
+            foreach (string directory in Directory.GetDirectories(path)) DeleteJobDirectory(root, directory);
+            foreach (string file in Directory.GetFiles(path))
+            {
+                if (string.Equals(Path.GetFileName(file), "NeedsDiagnostics.marker", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(Path.GetFileName(file), "review.required", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Требуется диагностика.");
+                File.Delete(file);
+            }
             Directory.Delete(path, false);
         }
     }

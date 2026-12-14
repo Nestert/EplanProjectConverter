@@ -4,6 +4,11 @@ namespace Company.EplanProjectConverter.Core
 {
     public sealed class ConversionRequest
     {
+        public string HelperFolder { get; set; }
+        public bool Direct
+        {
+            get { return !CurrentProject && !PrepareTransfer && !TransferInput && SourceVersion == "2026" && TargetVersion == "2023"; }
+        }
         public string Descriptor { get; set; }
         public bool CurrentProject { get; set; }
         public string SourcePath { get; set; }
@@ -32,6 +37,21 @@ namespace Company.EplanProjectConverter.Core
     // Only data, never project handles, cross the process boundary.
     public sealed class WorkerTicket
     {
+        public string InputHash { get; set; }
+        public string PayloadHash { get; set; }
+
+        public bool ValidFor(string version)
+        {
+            if (!ProjectFiles.ValidName(ProjectName)) return false;
+            if (Phase == "target")
+                return TargetVersion == version && ConversionCoordinator.ValidRoute(SourceVersion, TargetVersion,
+                    PrepareTransfer, TransferInput, PreparedCopy);
+            if (PrepareTransfer || TransferInput || PreparedCopy || SourceVersion != "2026" ||
+                TargetVersion != "2023" || !DirectExchange.IsDigest(InputHash)) return false;
+            return (Phase == "export" && version == SourceVersion && PayloadHash == null) ||
+                (Phase == "import" && version == TargetVersion && DirectExchange.IsDigest(PayloadHash));
+        }
+
         public string SourcePages { get; set; }
         public bool PreparedCopy { get; set; }
         public string Id { get; set; }
@@ -45,6 +65,8 @@ namespace Company.EplanProjectConverter.Core
 
     public sealed class WorkerReply
     {
+        public string InputHash { get; set; }
+        public string PayloadHash { get; set; }
         public string Id { get; set; }
         public string Phase { get; set; }
         public string Version { get; set; }

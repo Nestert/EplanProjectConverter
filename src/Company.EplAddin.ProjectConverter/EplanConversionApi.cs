@@ -35,12 +35,14 @@ namespace Company.EplAddin.ProjectConverter
         }
 
         private string Work(string file) { return Path.Combine(_folder, file); }
-        private string Source { get { return Path.Combine(Work("original"), _job.ProjectName + ".elk"); } }
+        private string Source { get { return Path.Combine(Work(_job.Phase == "export" ? "source" : "original"), _job.ProjectName + ".elk"); } }
         private void Stage(string name, Action action)
         {
             if (File.Exists(Work("cancel"))) throw new System.OperationCanceledException();
+            if (DirectHelper.NeedsReview(_folder)) throw new IOException("Проект требует диагностики.");
             _progress(name, "Выполняется");
             action();
+            if (DirectHelper.NeedsReview(_folder)) throw new IOException("Проект требует диагностики.");
             _progress(name, "Выполнено");
         }
 
@@ -114,6 +116,34 @@ namespace Company.EplAddin.ProjectConverter
             }
         }
 
+        private void VerifyInput(string input)
+        {
+            if (_job.InputHash != ConversionCoordinator.Hash(input))
+                throw new IOException("Входной архив изменился.");
+            var xml = ProjectFiles.ReadDescriptor(input);
+            if (ProjectFiles.ArchiveFamily(xml) != "2026" || ProjectFiles.ProjectName(xml) != _job.ProjectName ||
+                ProjectFiles.TransferHash(xml) != null)
+                throw new InvalidOperationException("Ожидалась обычная резервная копия EPLAN 2026.");
+        }
+
+        internal void ExportDirect()
+        {
+            string input = Work("input.zw1");
+            Stage("Чтение обычного архива в EPLAN 2026", delegate
+            {
+                VerifyInput(input);
+                if (Directory.Exists(Work("source"))) throw new IOException("Рабочая папка уже существует.");
+                Directory.CreateDirectory(Work("source"));
+                RestoreTo(input, Source);
+            });
+            Stage("Экспорт EPJ и вложений", delegate
+            {
+                ExportPackage();
+                _reply.InputHash = _job.InputHash;
+                _reply.PayloadHash = _transferHash;
+            });
+        }
+
         private void PrepareTransfer()
         {
             string db = Path.ChangeExtension(Source, ".edb");
@@ -121,6 +151,13 @@ namespace Company.EplAddin.ProjectConverter
             string payload = Path.Combine(doc, TransferPackage.FileName);
             if (File.Exists(payload))
                 throw new InvalidOperationException("Проект уже содержит вложение для передачи. Выберите исходный проект.");
+            ExportPackage();
+            File.Move(Work("transfer.zip"), payload);
+        }
+
+        private void ExportPackage()
+        {
+            string db = Path.ChangeExtension(Source, ".edb");
             string epj = Work("project");
             using (new LockingStep())
             using (var manager = new ProjectManager())
@@ -138,7 +175,6 @@ namespace Company.EplAddin.ProjectConverter
             string zip = Work("transfer.zip");
             TransferPackage.Create(zip, db, epj + ".epj", _job.SourceVersion, _job.ProjectName, _transferIndex);
             _transferHash = ConversionCoordinator.Hash(zip);
-            File.Move(zip, payload);
         }
 
         private void ImportTransfer(string archive, string descriptor)
@@ -148,6 +184,11 @@ namespace Company.EplAddin.ProjectConverter
                 throw new InvalidOperationException("Для понижения версии подготовьте архив в EPLAN 2026.");
             string zip = Work("transfer.zip");
             TransferPackage.ReadPayload(archive, zip);
+            ImportPackage(zip, hash);
+        }
+
+        private void ImportPackage(string zip, string hash)
+        {
             string folder = Work("exchange");
             _transferIndex = TransferPackage.Unpack(zip, folder, _job.SourceVersion, _job.ProjectName, hash);
             using (new LockingStep())
@@ -186,6 +227,17 @@ namespace Company.EplAddin.ProjectConverter
             if (!_job.PreparedCopy)
             {
                 var input = Work("input.zw1");
+                if (_job.Phase == "import")
+                {
+                    VerifyInput(input);
+                    if (Directory.Exists(Work("original")) && Directory.EnumerateFileSystemEntries(Work("original")).Any())
+                        throw new IOException("Рабочая папка уже существует.");
+                    Directory.CreateDirectory(Work("original"));
+                    ImportPackage(Work("transfer.zip"), _job.PayloadHash);
+                    _reply.InputHash = _job.InputHash;
+                    _reply.PayloadHash = _job.PayloadHash;
+                    return;
+                }
                 var descriptor = ProjectFiles.ReadDescriptor(input);
                 if (ProjectFiles.ArchiveFamily(descriptor) != _job.SourceVersion ||
                     ProjectFiles.ProjectName(descriptor) != _job.ProjectName)
@@ -224,7 +276,7 @@ namespace Company.EplAddin.ProjectConverter
         {
             string project = Source;
             Stage(_job.PrepareTransfer ? "Подготовка архива для передачи" :
-                _job.TransferInput ? "Импорт EPJ в EPLAN " + _job.TargetVersion :
+                (_job.TransferInput || _job.Phase == "import") ? "Импорт EPJ в EPLAN " + _job.TargetVersion :
                 "Обновление копии в EPLAN " + _job.TargetVersion, UpgradeCopy);
             ProjectSnapshot reference = null;
             Stage("Проверка проекта", delegate

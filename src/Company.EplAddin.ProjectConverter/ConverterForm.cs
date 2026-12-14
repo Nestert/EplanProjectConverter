@@ -36,6 +36,10 @@ namespace Company.EplAddin.ProjectConverter
         private readonly Button _start = new Button { AutoSize = true };
         private readonly Button _prepare = new Button { Text = "Подготовить для передачи", AutoSize = true, Visible = false };
         private readonly Label _details = new Label { AutoSize = true, Margin = new Padding(8, 7, 0, 0) };
+        private readonly CheckBox _useHelper = new CheckBox { Text = "Помощник 2026 в общей папке", AutoSize = true };
+        private readonly TextBox _helperFolder = new TextBox { Dock = DockStyle.Fill };
+        private readonly Button _browseHelper = new Button { Text = "Обзор…", AutoSize = true };
+        private HelperTab _helper;
         private string _descriptor;
         private bool _portable;
         private readonly Button _cancel = new Button { Text = "Отменить", AutoSize = true, Enabled = false };
@@ -68,6 +72,9 @@ namespace Company.EplAddin.ProjectConverter
             LoadSettings();
             _versions = ConversionService.InstalledVersions().Where(v => v != null && ConversionCoordinator.Family(v) == v)
                 .Distinct().OrderBy(v => v, StringComparer.Ordinal).ToArray();
+            _useHelper.CheckedChanged += delegate { UpdateControls(); };
+            _helperFolder.TextChanged += delegate { UpdateControls(); };
+            _browseHelper.Click += delegate { HelperTab.Browse(this, _helperFolder); };
             _target.SelectedIndexChanged += delegate { UpdateControls(); };
             _current.Click += delegate { ChooseCurrent(); };
             _archive.Click += delegate { ChooseArchive(); };
@@ -89,6 +96,11 @@ namespace Company.EplAddin.ProjectConverter
             var page = new TabPage("Конвертация") { Padding = new Padding(8) };
             tabs.TabPages.Add(page);
             tabs.TabPages.Add(_history);
+            if (ConversionService.HostVersion == "2026")
+            {
+                _helper = new HelperTab();
+                tabs.TabPages.Add(_helper);
+            }
             tabs.SelectedIndexChanged += delegate
             {
                 if (tabs.SelectedTab == _history)
@@ -119,6 +131,9 @@ namespace Company.EplAddin.ProjectConverter
             _inputs.SetColumnSpan(data, 2);
             _inputs.Controls.Add(_mode, 0, 4);
             _inputs.SetColumnSpan(_mode, 3);
+            _inputs.Controls.Add(_useHelper, 0, 5);
+            _inputs.Controls.Add(_helperFolder, 1, 5);
+            _inputs.Controls.Add(_browseHelper, 2, 5);
             var actions = Row(_start, _prepare, _cancel, _folder, _report);
             actions.Dock = DockStyle.Bottom;
             actions.Padding = new Padding(0, 6, 0, 6);
@@ -256,12 +271,14 @@ namespace Company.EplAddin.ProjectConverter
             if (_version.TextLength > 0)
             {
                 _target.Items.AddRange(_versions.Where(v => _portable ?
-                    ConversionCoordinator.CanImport(_version.Text, v) : ConversionCoordinator.Supports(_version.Text, v)).ToArray());
+                    ConversionCoordinator.CanImport(_version.Text, v) :
+                    ConversionCoordinator.Supports(_version.Text, v) ||
+                    (!_currentProject && _version.Text == "2026" && v == "2023")).ToArray());
             }
             _target.Enabled = _target.Items.Count > 0;
             if (_target.Enabled)
             {
-                _target.SelectedItem = _portable && _target.Items.Contains(ConversionService.HostVersion) ? ConversionService.HostVersion : _preferredTarget;
+                _target.SelectedItem = (_portable || _version.Text == "2026") && _target.Items.Contains(ConversionService.HostVersion) ? ConversionService.HostVersion : _preferredTarget;
                 if (_target.SelectedIndex < 0)
                 {
                     _target.SelectedIndex = _target.Items.Count - 1;
@@ -270,15 +287,30 @@ namespace Company.EplAddin.ProjectConverter
             UpdateControls();
         }
 
+        private bool Direct
+        {
+            get { return !_portable && !_currentProject && _version.Text == "2026" && _target.Text == "2023"; }
+        }
+
+        private bool Remote
+        {
+            get { return Direct && (!_versions.Contains("2026") || _useHelper.Checked); }
+        }
+
         private void UpdateControls()
         {
             bool canPrepare = !_portable && _version.Text == "2026" && _versions.Contains("2026");
             _prepare.Visible = canPrepare;
             _prepare.Enabled = !_busy && canPrepare && !string.IsNullOrWhiteSpace(_destination.Text);
             _start.Visible = !canPrepare || _target.Items.Count > 0;
-            _start.Text = _portable ? "Конвертировать" : "Обновить копию";
+            bool local = _versions.Contains("2026");
+            _useHelper.Visible = Direct;
+            _useHelper.Enabled = local;
+            if (!local && !_useHelper.Checked) _useHelper.Checked = true;
+            _browseHelper.Visible = _helperFolder.Visible = Remote;
+            _start.Text = (_portable || Direct) ? "Конвертировать" : "Обновить копию";
             _start.Enabled = !_busy && _source.TextLength > 0 && _version.TextLength > 0 &&
-                _target.SelectedIndex >= 0 && !string.IsNullOrWhiteSpace(_destination.Text);
+                _target.SelectedIndex >= 0 && (!Remote || !string.IsNullOrWhiteSpace(_helperFolder.Text)) && !string.IsNullOrWhiteSpace(_destination.Text);
             _mode.ForeColor = SystemColors.ControlText;
             if (_source.TextLength == 0)
             {
@@ -287,6 +319,13 @@ namespace Company.EplAddin.ProjectConverter
             else if (_version.TextLength == 0)
             {
                 _mode.Text = _archive.Enabled ? "Версия источника не подтверждена." : "Чтение версии архива…";
+            }
+            else if (Direct)
+            {
+                _mode.ForeColor = Color.DarkRed;
+                _mode.Text = Remote
+                    ? "Весь архив получит помощник 2026. Укажите доверенную общую папку. При обмене EPJ возможны потери."
+                    : "Плагин запустит EPLAN 2026 и 2023 на этом ПК. При обмене EPJ возможны потери данных.";
             }
             else if (canPrepare)
             {
@@ -326,9 +365,14 @@ namespace Company.EplAddin.ProjectConverter
             var request = new ConversionRequest
             {
                 CurrentProject = _currentProject, SourcePath = _source.Text, SourceVersion = _version.Text,
+                HelperFolder = !prepare && Remote ? _helperFolder.Text.Trim() : null,
                 Descriptor = _descriptor, TransferInput = _portable, PrepareTransfer = prepare,
                 TargetVersion = prepare ? _version.Text : _target.Text, Destination = _destination.Text.Trim()
             };
+            if (!string.IsNullOrEmpty(request.HelperFolder) && MessageBox.Show(this,
+                "Передать весь архив помощнику EPLAN 2026 через папку " + request.HelperFolder + "?\r\n" +
+                "Продолжайте только при ограниченном доступе доверенных пользователей.",
+                Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             _busy = true;
             _inputs.Enabled = _start.Enabled = _prepare.Enabled = _folder.Enabled = _report.Enabled = false;
             _cancel.Enabled = true;
@@ -522,6 +566,7 @@ namespace Company.EplAddin.ProjectConverter
         {
             if (disposing)
             {
+                if (_helper != null) _helper.Stop();
                 _timer.Dispose();
                 if (_guard != null)
                 {

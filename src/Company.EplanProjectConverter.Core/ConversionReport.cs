@@ -11,7 +11,7 @@ namespace Company.EplanProjectConverter.Core
             var html = new StringBuilder("<!doctype html><html lang=\"ru\"><meta charset=\"utf-8\"><title>Конвертация проекта EPLAN</title>");
             html.Append("<style>body{font:16px Segoe UI,sans-serif;max-width:960px;margin:3em auto;color:#202b37}h1{font-size:24px}li{padding:.3em;overflow-wrap:anywhere}p{overflow-wrap:anywhere}</style><body>");
             string title = request.PrepareTransfer ? "Подготовка для передачи · EPLAN " + request.SourceVersion :
-                (request.TransferInput ? "Импорт EPJ · EPLAN " : "Обновление EPLAN ") + request.SourceVersion + " → " + request.TargetVersion;
+                ((request.TransferInput || request.Direct) ? "Импорт EPJ · EPLAN " : "Обновление EPLAN ") + request.SourceVersion + " → " + request.TargetVersion;
             html.Append("<h1>").Append(WebUtility.HtmlEncode(title)).Append("</h1><p>")
                 .Append(WebUtility.HtmlEncode(request.SourcePath)).Append("</p><h2>")
                 .Append(WebUtility.HtmlEncode(result.Status)).Append("</h2><p>")

@@ -17,7 +17,7 @@
           <Val>.\CFG</Val>
         </Setting>
         <Setting name="Version" type="string" info="Add-on version">
-          <Val>1.1.0</Val>
+          <Val>1.2.0</Val>
         </Setting>
         <LEV2 name="MainVersion">
           <LEV3 name="Basic">

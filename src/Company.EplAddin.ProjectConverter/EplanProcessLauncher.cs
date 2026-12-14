@@ -69,9 +69,13 @@ namespace Company.EplAddin.ProjectConverter
 
         internal static Process Launch(WorkerTicket ticket, string version)
         {
+            return LaunchExecutable(ticket, Installations()[version]);
+        }
+
+        internal static Process LaunchExecutable(WorkerTicket ticket, string exe)
+        {
             var folder = Folder(ticket.Id);
             Write(Path.Combine(folder, "job.json"), ticket);
-            var exe = Installations()[version];
             // EPLAN may request interactive license selection. Do not suppress that dialog.
             var info = new ProcessStartInfo(exe, "/Variant:\"Electric P8\" /NoLoadWorkspace /Auto /NoSplash /Frame:0 " +
                 ConversionWorkerAction.Name + " /JobId:" + ticket.Id)

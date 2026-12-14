@@ -30,7 +30,7 @@ namespace Company.EplAddin.ProjectConverter
                 context.GetParameter("JobId", ref id);
                 string root = EplanProcessLauncher.Folder(id);
                 var ticket = EplanProcessLauncher.Read<WorkerTicket>(Path.Combine(root, "job.json"));
-                if (ticket == null || id != ticket.Id || ticket.Phase != "target") return false;
+                if (ticket == null || id != ticket.Id || (ticket.Phase != "target" && ticket.Phase != "import" && ticket.Phase != "export")) return false;
                 string reply = Path.Combine(root, ticket.Phase + ".json");
                 using (File.Open(reply + ".started", FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
                 var result = Run(ticket, delegate(string stage, string status)
@@ -53,17 +53,18 @@ namespace Company.EplAddin.ProjectConverter
                 Differences = new List<string>() };
             try
             {
-                if (!ConversionCoordinator.ValidRoute(ticket.SourceVersion, ticket.TargetVersion,
-                    ticket.PrepareTransfer, ticket.TransferInput, ticket.PreparedCopy) ||
-                    ticket.TargetVersion != reply.Version ||
-                    !ProjectFiles.ValidName(ticket.ProjectName))
+                if (!ticket.ValidFor(reply.Version))
                     throw new InvalidOperationException("Неверная версия исполнителя или имя проекта.");
                 var operations = new EplanConversionApi(ticket, reply, progress);
-                operations.ConvertAndVerify();
+                if (ticket.Phase == "export") operations.ExportDirect();
+                else operations.ConvertAndVerify();
             }
             catch (Exception error)
             {
                 reply.Error = error.GetType().Name + " — " + error.Message;
+                if (System.Text.RegularExpressions.Regex.IsMatch(reply.Error, "blob|index|индекс|диагност|diagnostic",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    File.WriteAllText(Path.Combine(EplanProcessLauncher.Folder(ticket.Id), "review.required"), "diagnostics");
                 ConverterLog.Info("worker.error", reply.Error);
             }
             return reply;

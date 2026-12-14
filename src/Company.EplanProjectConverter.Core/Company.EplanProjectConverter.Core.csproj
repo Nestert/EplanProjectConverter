@@ -44,6 +44,7 @@
     <Compile Include="ConversionCoordinator.cs" />
     <Compile Include="ProjectFiles.cs" />
     <Compile Include="TransferPackage.cs" />
+    <Compile Include="DirectExchange.cs" />
     <Compile Include="ConversionReport.cs" />
     <Compile Include="ProjectSnapshot.cs" />
     <Compile Include="SnapshotComparer.cs" />
