@@ -65,11 +65,12 @@ namespace Company.EplanProjectConverter.Core
             return ReadRecords(archive, CancellationToken.None);
         }
 
-        internal static NativeBackup ReadRecords(string archive, CancellationToken token)
+        internal static NativeBackup ReadRecords(string archive, CancellationToken token,
+            string expectedName = null, string expectedDescriptor = null)
         {
             if (!ConversionCoordinator.IsAbsolute(archive)) throw new InvalidDataException("Нужна локальная копия.");
             using (File.Open(archive, FileMode.Open, FileAccess.Read, FileShare.Read))
-                return Decode(NativeArchive.Open(archive), token);
+                return Decode(NativeArchive.Open(archive, token), token, expectedName, expectedDescriptor);
         }
 
         // A renamed project can retain its original database basename in the archived link.
@@ -86,7 +87,8 @@ namespace Company.EplanProjectConverter.Core
             return name;
         }
 
-        internal static NativeBackup Decode(NativeArchive data, CancellationToken token)
+        private static NativeBackup Decode(NativeArchive data, CancellationToken token,
+            string expectedName, string expectedDescriptor)
         {
             token.ThrowIfCancellationRequested();
             var descriptor = new UTF8Encoding(false, true).GetString(
@@ -94,12 +96,16 @@ namespace Company.EplanProjectConverter.Core
                     "A_BAKINFO.XML" : "_BAKINFO.XML", 65536));
             if (ProjectFiles.ArchiveFamily(descriptor) != "2026" || ProjectFiles.TransferHash(descriptor) != null)
                 throw new InvalidDataException("Требуется обычный архив EPLAN 2026.");
-            ProjectFiles.ProjectName(descriptor);
+            string projectName = ProjectFiles.ProjectName(descriptor);
+            if ((expectedName != null && projectName != expectedName) ||
+                (expectedDescriptor != null && descriptor.TrimStart('\uFEFF') != expectedDescriptor.TrimStart('\uFEFF')))
+                throw new InvalidOperationException("Описание архива изменилось. Выберите его повторно.");
             DatabaseName(data.Read("_elkfile.elk", 65536));
             const int limit = 256 * 1024 * 1024;
             var reader = new NativeRecordReader(data.Read("Blob.eod", limit), data.Read("XBlob.eod", limit));
             Func<string, IEnumerable<NativeRecord>> records = name =>
-                reader.Read(name, data.Read(name + ".eox", limit), data.Read(name + ".eod", limit));
+                reader.Read(name, data.Read(name + ".eox", limit), data.Read(name + ".eod", limit))
+                    .Select(row => { token.ThrowIfCancellationRequested(); return row; });
             var result = new NativeBackup
             {
                 Data = data,

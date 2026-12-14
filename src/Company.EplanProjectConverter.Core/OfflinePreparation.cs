@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using System.Threading;
 
 namespace Company.EplanProjectConverter.Core
@@ -33,7 +34,47 @@ namespace Company.EplanProjectConverter.Core
                 throw new InvalidOperationException("Неверное автономное задание.");
         }
 
+        public static OfflinePreparation CopyAndBuild(WorkerTicket job, string root, string source,
+            string descriptor, CancellationToken token, Action<string> progress)
+        {
+            if (job == null || job.Phase != "offline" || job.InputHash != null || job.PayloadHash != null ||
+                !ConversionCoordinator.ValidRoute(job.SourceVersion, job.TargetVersion, job.PrepareTransfer,
+                    job.TransferInput, job.PreparedCopy, true) ||
+                !ConversionCoordinator.IsAbsolute(root) || string.IsNullOrEmpty(job.Id) || job.Id != Path.GetFileName(root) ||
+                !ConversionCoordinator.IsAbsolute(source) || !source.EndsWith(".zw1", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrEmpty(descriptor) || ProjectFiles.ProjectName(descriptor) != job.ProjectName ||
+                ProjectFiles.ProductVersion(descriptor) != NativePxfWriter.SupportedVersion ||
+                ProjectFiles.TransferHash(descriptor) != null ||
+                (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Неверный источник автономного задания.");
+            token.ThrowIfCancellationRequested();
+            using (var input = File.OpenRead(source))
+            using (var copy = new FileStream(Path.Combine(root, "input.zw1"), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var hash = SHA256.Create())
+            {
+                var buffer = new byte[1 << 20];
+                int count;
+                while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    copy.Write(buffer, 0, count);
+                    hash.TransformBlock(buffer, 0, count, buffer, 0);
+                    if (progress != null) progress("Копирование архива " + (int)(100.0 * input.Position / input.Length) + "%");
+                    token.ThrowIfCancellationRequested();
+                }
+                hash.TransformFinalBlock(buffer, 0, 0);
+                job.InputHash = BitConverter.ToString(hash.Hash).Replace("-", "");
+            }
+            return Build(job, root, token, progress, descriptor);
+        }
+
         public static OfflinePreparation Build(WorkerTicket job, string root, CancellationToken token, Action<string> progress)
+        {
+            return Build(job, root, token, progress, null);
+        }
+
+        private static OfflinePreparation Build(WorkerTicket job, string root, CancellationToken token,
+            Action<string> progress, string descriptor)
         {
             Validate(job, root);
             token.ThrowIfCancellationRequested();
@@ -46,8 +87,9 @@ namespace Company.EplanProjectConverter.Core
             using (File.Open(input, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 report("Чтение архива");
-                ProjectFiles.VerifyOrdinaryBackup(input, job);
-                var backup = NativeBackup.ReadRecords(input, token);
+                if (job.InputHash != ConversionCoordinator.Hash(input))
+                    throw new IOException("Входной архив изменился.");
+                var backup = NativeBackup.ReadRecords(input, token, job.ProjectName, descriptor);
                 report("Проверка исходной модели");
                 var index = NativeModelIndex.FromSource(backup);
                 NativePxfWriter.Create(backup, Path.Combine(root, "exchange"), token, report);

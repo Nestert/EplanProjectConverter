@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -62,22 +63,73 @@ namespace Company.EplanProjectConverter.Core
                 ", отсутствуют " + (before.Length - matched) + ", добавлены " + (after.Length - matched);
         }
 
+        // P11 includes regenerated graphics and provenance. Compare the engineering values
+        // directly, including the difference between an absent and an explicitly empty field.
+        private static readonly string[] WireFields =
+        {
+            "P31002", "P31004", "P31006", "P31011", "P31025", "P31048",
+            "P31049", "P31050", "P31059", "P31065", "P31142"
+        };
+
+        private static string[] WireValues(XElement node)
+        {
+            var values = new string[WireFields.Length + 1];
+            var properties = node.Element("P11");
+            if (properties != null)
+                for (int i = 0; i < WireFields.Length; i++)
+                    values[i] = (string)properties.Attribute(WireFields[i]);
+            values[WireFields.Length] = Structure(node.Element("P150"));
+            return values;
+        }
+
+        private static string RouteKey(XElement node)
+        {
+            if (node.Name != "O166") return null;
+            var points = (string)node.Attribute("A2551");
+            if (!string.IsNullOrEmpty(points))
+            {
+                // PXF reserialization leaves sub-1e-15 noise around zero. Keep the point
+                // sequence, including duplicates. Never round the data written to PXF.
+                var route = new System.Text.StringBuilder();
+                foreach (var point in points.Split(';'))
+                {
+                    var coordinates = point.Split('/');
+                    if (coordinates.Length != 3) throw new InvalidDataException("Неверная точка маршрута 3D.");
+                    foreach (var value in coordinates)
+                    {
+                        double number;
+                        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out number) ||
+                            double.IsNaN(number) || double.IsInfinity(number))
+                            throw new InvalidDataException("Неверная координата маршрута 3D.");
+                        route.Append(Math.Round(number, 9).ToString("R", CultureInfo.InvariantCulture)).Append('/');
+                    }
+                }
+                points = route.ToString();
+            }
+            return ProjectSnapshot.Digest(points, Identity(node, "A2552", "A2555", "R2556", "R2557", "A2558"));
+        }
+
         public static string ConnectionKey(NativeConnection link)
+        {
+            return ConnectionKey(link, WireValues(link.Fields), RouteKey(link.Fields));
+        }
+
+        private static string ConnectionKey(NativeConnection link, string[] wire, string route)
         {
             // Automatically generated connections may get new IDs. Keep both directed, indexed ends.
             string unresolved = null;
             if (link.Source == null || link.Target == null)
             {
                 // Unplaced shields can share two null endpoints. Keep their cable and core identity.
-                unresolved = ProjectSnapshot.Digest(Structure(link.Fields.Element("P150")),
-                    Structure(link.Fields.Element("P11")),
+                unresolved = ProjectSnapshot.Digest(Structure(link.Fields.Element("P11")),
                     Identity(link.Fields, "A202", "A214", "A217", "A218", "A402",
                         "A4003", "A4004", "A4005", "A4006"));
             }
             return ProjectSnapshot.Digest(link.Fields.Name.LocalName, link.Source, link.SourcePoint,
                 link.Target, link.TargetPoint, (string)link.Fields.Attribute("A201"), (string)link.Fields.Attribute("A205"),
                 (string)link.Fields.Attribute("A1381"), (string)link.Fields.Attribute("A1382"), (string)link.Fields.Attribute("A1383"),
-                (string)link.Fields.Attribute("A4080"), (string)link.Fields.Attribute("A4081"), unresolved);
+                (string)link.Fields.Attribute("A4080"), (string)link.Fields.Attribute("A4081"), unresolved,
+                ProjectSnapshot.Digest(wire), route);
         }
 
         private static string Endpoint(string name, string fallback, int index)
@@ -113,9 +165,15 @@ namespace Company.EplanProjectConverter.Core
             internal readonly string Key, Id, Kind, Source, Target, Via, Description;
             internal readonly int StartPin, EndPin;
 
-            internal PathDetail(NativeConnection link, string key)
+            private readonly string[] _wire;
+            private readonly string _definition, _route;
+
+            internal PathDetail(NativeConnection link)
             {
-                Key = key;
+                _wire = WireValues(link.Fields);
+                _route = RouteKey(link.Fields);
+                Key = ConnectionKey(link, _wire, _route);
+                _definition = Identity(link.Fields, "A1381", "A1382", "A1383");
                 Id = (string)link.Fields.Attribute("A1");
                 Kind = link.Fields.Name.LocalName;
                 Source = link.Source;
@@ -133,8 +191,39 @@ namespace Company.EplanProjectConverter.Core
                 return null;
             }
 
-            internal string Explain(PathDetail[] added)
+            private bool SameObjects(PathDetail path)
             {
+                return path.Kind == Kind && path.Source == Source && path.Target == Target && path.Via == Via;
+            }
+
+            private bool SamePins(PathDetail path)
+            {
+                return SameObjects(path) && path.StartPin == StartPin && path.EndPin == EndPin;
+            }
+
+            internal string Explain(PathDetail[] missing, PathDetail[] added)
+            {
+                if (Source != null && Target != null)
+                {
+                    var pairs = added.Where(SamePins).Take(2).ToArray();
+                    if (pairs.Length == 0 && missing.Count(SameObjects) == 1)
+                        pairs = added.Where(SameObjects).Take(2).ToArray();
+                    if (pairs.Length == 1 && missing.Count(SamePins) == 1)
+                    {
+                        var other = pairs[0];
+                        var differences = new List<string>();
+                        if (StartPin != other.StartPin || EndPin != other.EndPin)
+                            differences.Add("индексы выводов [" + other.StartPin + "] → [" + other.EndPin + "]");
+                        if (_definition != other._definition) differences.Add("определение соединения");
+                        if (_route != other._route) differences.Add("маршрут 3D");
+                        if (_wire[WireFields.Length] != other._wire[WireFields.Length])
+                            differences.Add("обозначение или структура кабеля");
+                        for (int i = 0; i < WireFields.Length; i++)
+                            if (_wire[i] != other._wire[i]) differences.Add("свойство " + WireFields[i].Substring(1));
+                        if (differences.Count > 0)
+                            return ". Отличия в " + other.Id + " — " + string.Join(", ", differences) + ".";
+                    }
+                }
                 if (Via == null || Source == null || Target == null || Source == Target ||
                     Via == Source || Via == Target) return "";
                 var candidates = added.Where(p => p.Kind == Kind && p.Via == null).ToArray();
@@ -168,16 +257,17 @@ namespace Company.EplanProjectConverter.Core
         public static IEnumerable<string> ConnectionChanges(IEnumerable<NativeConnection> before,
             IEnumerable<NativeConnection> after)
         {
-            return ConnectionChanges(before.Select(p => new PathDetail(p, ConnectionKey(p))).ToArray(),
-                after.Select(p => new PathDetail(p, ConnectionKey(p))).ToArray());
+            return ConnectionChanges(before.Select(p => new PathDetail(p)).ToArray(),
+                after.Select(p => new PathDetail(p)).ToArray());
         }
 
         private static IEnumerable<string> ConnectionChanges(PathDetail[] before, PathDetail[] after)
         {
             // Explanation never changes the acceptance criterion or cancels a missing path.
             var added = Unmatched(after, before).ToArray();
-            foreach (var path in Unmatched(before, after).Take(12))
-                yield return "Не совпало соединение " + path.Description + path.Explain(added);
+            var missing = Unmatched(before, after).ToArray();
+            foreach (var path in missing.Take(12))
+                yield return "Не совпало соединение " + path.Description + path.Explain(missing, added);
             foreach (var path in added.Take(12))
                 yield return "Добавлено в целевой модели " + path.Description;
         }
@@ -270,7 +360,7 @@ namespace Company.EplanProjectConverter.Core
             var connections = new Dictionary<string, string>();
             foreach (var link in links)
             {
-                var detail = new PathDetail(link, ConnectionKey(link));
+                var detail = new PathDetail(link);
                 connections.Add(detail.Id, detail.Key);
                 _paths.Add(detail);
             }

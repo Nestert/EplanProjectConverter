@@ -70,6 +70,9 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Native model multiplicity", NativeRecordTests.ModelIndex);
             tests.Run("View part preserves existing and unresolved connection references", NativeRecordTests.ViewSource);
             tests.Run("Native connection endpoints", NativeRecordTests.Connections);
+            tests.Run("Retain cable assignment and wire data on connected paths", NativeRecordTests.WireProperties);
+            tests.Run("Ordered route points and segments survive import", NativeRecordTests.RoutingPath);
+            tests.Run("Explain jumper changes only for uniquely paired connections", NativeRecordTests.JumperChanges);
             tests.Run("Explain feedthrough changes without accepting split or ambiguous paths", NativeRecordTests.ConnectionChanges);
             tests.Run("Instance 2717 reference arrays and repeated scalar fields", NativeRecordTests.ReferenceArray2717);
             tests.Run("Nested dimension text and units", NativeRecordTests.DimensionText);
@@ -78,6 +81,8 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Ordinary 2026 backup from 2023", Direct);
             tests.Run("Offline job runs in 2023 alone", Offline);
             tests.Run("Offline preparation rejects wrong phases, tampering and cancellation", Preparation);
+            tests.Run("Offline staging stops during copy and never overwrites a job", CopyCancellation);
+            tests.Run("Offline staging binds the selected descriptor to the copied archive", ChangedDescriptor);
             tests.Run("Offline conversion never scans other platforms in 2023", OfflineDiscovery);
             tests.Run("Shared folder round trip and integrity", Exchange);
             tests.Run("Prepared transfer between two computers", Transfer);
@@ -205,6 +210,62 @@ namespace Company.EplanProjectConverter.Tests
             job.PreparedCopy = false;
             job.InputHash = null;
             Assert.True(!job.ValidFor("2023"), "Needs input digest");
+        }
+
+        private static void ChangedDescriptor()
+        {
+            string root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                string source = Path.Combine(root, "source.zw1");
+                string descriptor = "<prj name='Probe'><prodversion>2026.0.3.25794</prodversion><comment>A</comment></prj>";
+                using (var archive = System.IO.Compression.ZipFile.Open(source, System.IO.Compression.ZipArchiveMode.Create))
+                using (var writer = new StreamWriter(archive.CreateEntry("_BAKINFO.XML").Open()))
+                    writer.Write(descriptor.Replace(">A<", ">B<"));
+                var job = new WorkerTicket { Phase = "offline", ProjectName = "Probe", SourceVersion = "2026",
+                    TargetVersion = "2023", Id = Path.GetFileName(root) };
+                bool refused = false;
+                try { OfflinePreparation.CopyAndBuild(job, root, source, descriptor, System.Threading.CancellationToken.None, null); }
+                catch (InvalidOperationException error) { refused = error.Message.Contains("Описание архива изменилось"); }
+                Assert.True(refused && !Directory.Exists(Path.Combine(root, "exchange")), "Descriptor changed before conversion");
+                Assert.Equal(ConversionCoordinator.Hash(source), job.InputHash, "Hash the staged bytes");
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        private static void CopyCancellation()
+        {
+            string root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                var job = new WorkerTicket { Phase = "offline", ProjectName = "Probe", SourceVersion = "2026",
+                    TargetVersion = "2023", Id = Path.GetFileName(root) };
+                string source = Path.Combine(root, "source.zw1");
+                string copy = Path.Combine(root, "input.zw1");
+                File.WriteAllBytes(source, new byte[5 << 20]);
+                string expected = ConversionCoordinator.Hash(source);
+                var descriptor = "<prj name='Probe'><prodversion>2026.0.3.25794</prodversion></prj>";
+                using (var stop = new System.Threading.CancellationTokenSource())
+                {
+                    bool cancelled = false;
+                    try
+                    {
+                        OfflinePreparation.CopyAndBuild(job, root, source, descriptor, stop.Token,
+                            s => { if (File.Exists(copy) && new FileInfo(copy).Length > 0) stop.Cancel(); });
+                    }
+                    catch (OperationCanceledException) { cancelled = true; }
+                    Assert.True(cancelled && job.InputHash == null && new FileInfo(copy).Length < new FileInfo(source).Length,
+                        "Stop copying before parsing or issuing a hash");
+                }
+                string partial = ConversionCoordinator.Hash(copy);
+                bool refused = false;
+                try { OfflinePreparation.CopyAndBuild(job, root, source, descriptor, System.Threading.CancellationToken.None, null); }
+                catch (IOException) { refused = true; }
+                Assert.True(refused && partial == ConversionCoordinator.Hash(copy), "Do not overwrite a stale input");
+                Assert.True(expected == ConversionCoordinator.Hash(source) && !Directory.Exists(Path.Combine(root, "exchange")),
+                    "Source unchanged, EPJ not started");
+            }
+            finally { Directory.Delete(root, true); }
         }
 
         private static void Preparation()

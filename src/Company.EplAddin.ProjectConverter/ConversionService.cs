@@ -99,7 +99,7 @@ namespace Company.EplAddin.ProjectConverter
                 _job.PreparedCopy = true;
                 _progress("Копирование текущего проекта", "Выполнено");
             }
-            else
+            else if (!_request.Offline || HostVersion != _job.TargetVersion)
             {
                 _progress("Копирование архива", "Выполняется");
                 File.Copy(_request.SourcePath, Path.Combine(_root, "input.zw1"), false);
@@ -116,12 +116,15 @@ namespace Company.EplAddin.ProjectConverter
         private void StartPreparation()
         {
             EplanConversionApi.CheckLicense();
-            if (!_job.ValidFor(HostVersion) || DirectHelper.NeedsReview(_root))
+            if (HostVersion != "2023" || DirectHelper.NeedsReview(_root))
                 throw new InvalidOperationException("Невозможно начать автономную подготовку.");
             _progress("Подготовка EPJ", "Выполняется");
             _workerPending = true;
             var token = _stop.Token;
-            _preparation = Task.Run(() => OfflinePreparation.Build(_job, _root, token, s => _status = s), token);
+            var source = _request.SourcePath;
+            var descriptor = _request.Descriptor;
+            _preparation = Task.Run(() => OfflinePreparation.CopyAndBuild(_job, _root, source, descriptor,
+                token, s => _status = s), token);
         }
 
         private void Tick(object sender, EventArgs args)
@@ -216,7 +219,7 @@ namespace Company.EplAddin.ProjectConverter
             if (!File.Exists(path))
             {
                 if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
-                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.6 и лицензию.");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.7 и лицензию.");
             }
             var reply = EplanProcessLauncher.Read<WorkerReply>(path);
             if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Company.EplanProjectConverter.Core
@@ -52,8 +53,9 @@ namespace Company.EplanProjectConverter.Core
 
         public long Modified(string name) { return _modified[name]; }
 
-        internal static NativeArchive Open(string path)
+        internal static NativeArchive Open(string path, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             if (!ConversionCoordinator.IsAbsolute(path) || path.Contains("\"") ||
                 !path.EndsWith(".zw1", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Нужен локальный архив ZW1.");
@@ -65,20 +67,35 @@ namespace Company.EplanProjectConverter.Core
             };
             using (var process = Process.Start(start))
             {
+                Task<NativeArchive> read = null;
                 try
                 {
                     process.StandardInput.Close();
                     process.BeginErrorReadLine();
                     var input = process.StandardOutput.BaseStream;
-                    var read = Task.Run(() => Parse(input));
-                    if (Task.WaitAny(new Task[] { read }, TimeSpan.FromMinutes(5)) < 0)
+                    read = Task.Run(() => Parse(input));
+                    if (Task.WaitAny(new Task[] { read }, 300000, token) < 0)
                         throw new InvalidDataException("Превышено время чтения архива.");
                     var archive = read.GetAwaiter().GetResult();
                     if (!process.WaitForExit(5000) || process.ExitCode != 0)
                         throw new InvalidDataException("Ошибка при чтении архива ZW1.");
                     return archive;
                 }
-                finally { if (!process.HasExited) process.Kill(); }
+                finally
+                {
+                    // Only our private tar child owns the write end of this pipe. Await
+                    // its exit and observe the reader before allowing job cleanup.
+                    if (!process.HasExited)
+                    {
+                        process.Kill();
+                        if (!process.WaitForExit(5000)) throw new IOException("Не удалось остановить чтение архива.");
+                    }
+                    if (read != null)
+                    {
+                        try { read.Wait(); }
+                        catch (AggregateException) { /* Original failure or cancellation is propagated above. */ }
+                    }
+                }
             }
         }
 

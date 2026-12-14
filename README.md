@@ -1,16 +1,16 @@
-# EPLAN Project Converter · 1.3.0-preview.6
+# EPLAN Project Converter · 1.3.0-preview.7
 
 ## Автономный перенос обычного ZW1 из EPLAN 2026 в 2023
 
-[Скачать установочный ZIP для EPLAN 2023 x64](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.6/Company.EplanProjectConverter-1.3.0-preview.6-EPLAN2023-Release.zip) · [SHA-256](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.6/Company.EplanProjectConverter-1.3.0-preview.6-EPLAN2023-Release.zip.sha256)
+[Скачать установочный ZIP для EPLAN 2023 x64](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.7/Company.EplanProjectConverter-1.3.0-preview.7-EPLAN2023-Release.zip) · [SHA-256](https://github.com/Nestert/EplanProjectConverter/releases/download/v1.3.0-preview.7/Company.EplanProjectConverter-1.3.0-preview.7-EPLAN2023-Release.zip.sha256)
 
 Пробная версия для ПК с EPLAN Electric P8 2023. Требуются лицензия API Extension, Windows x64, Windows PowerShell и системный `tar.exe` с поддержкой 7z. Устанавливать EPLAN 2026 или настраивать помощника не нужно.
 
-[Инструкция для второго ПК и результаты проверок](docs/release-1.3.0-preview.6.md) · [Стабильная 1.2.0](https://github.com/Nestert/EplanProjectConverter/releases/tag/v1.2.0)
+[Инструкция для второго ПК и результаты проверок](docs/release-1.3.0-preview.7.md) · [Стабильная 1.2.0](https://github.com/Nestert/EplanProjectConverter/releases/tag/v1.2.0)
 
 Проверена только сборка источника **2026.0.3.25794**. При расхождениях плагин сохраняет отчёт и блокирует выдачу архива.
 
-В Preview 6 подготовка EPJ выполняется в фоне. Во время записи страниц можно запросить отмену. В отчёте показаны примеры исчезнувших и появившихся соединений. Включены исправления 2717 и 794 из Preview 5.
+В Preview 7 можно отменить копирование, чтение архива и подготовку EPJ. Плагин сверяет принадлежность жил к кабелю, сечение и его единицы, цвет или номер, индекс пары, экран и порядок точек маршрута 3D. Расхождения блокируют выдачу ZW1. Включены исправления 2717 и 794 из Preview 5.
 
 ## Требования
 
@@ -24,7 +24,7 @@
 1. Скачайте ZIP и соответствующий файл `.sha256` в одну папку. Проверьте сумму до распаковки. Например, для 2023 выполните в PowerShell из папки загрузки следующую команду.
 
    ```powershell
-   $zip = 'Company.EplanProjectConverter-1.3.0-preview.6-EPLAN2023-Release.zip'
+   $zip = 'Company.EplanProjectConverter-1.3.0-preview.7-EPLAN2023-Release.zip'
    $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw) -split '\s+')[0]
    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
    'SHA-256 OK'
@@ -93,6 +93,6 @@
 
 ## Статус версии
 
-[Что проверено в Preview 6](docs/release-1.3.0-preview.6.md) · [Сборка и тестирование](docs/build.md)
+[Что проверено в Preview 7](docs/release-1.3.0-preview.7.md) · [Сборка и тестирование](docs/build.md)
 
 Независимый проект. EPLAN и библиотеки EPLAN API в поставку не входят.

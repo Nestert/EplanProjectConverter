@@ -712,6 +712,85 @@ namespace Company.EplanProjectConverter.Tests
             return link;
         }
 
+        public static void WireProperties()
+        {
+            var original = TestLink(1, 10, 2, 20, 4, 0);
+            var copy = TestLink(2, 10, 2, 20, 4, 0);
+            foreach (var wire in new[] { original, copy })
+            {
+                wire.Fields.Add(new XElement("P150", new XAttribute("P1100", "M1"),
+                    new XAttribute("P20013", "W"), new XAttribute("P20014", "3")));
+                wire.Fields.Add(new XElement("P11", new XAttribute("P31004", "BK"),
+                    new XAttribute("P31002", "0,75"), new XAttribute("P31049", "SH")));
+            }
+            string key = NativeModelIndex.ConnectionKey(original);
+            var cable = copy.Fields.Element("P150");
+            var properties = copy.Fields.Element("P11");
+            properties.SetAttributeValue("P31005", "3");
+            Assert.Equal(key, NativeModelIndex.ConnectionKey(copy), "Generated ID and graphical line color");
+            cable.SetAttributeValue("P1100", "M2");
+            Assert.True(key != NativeModelIndex.ConnectionKey(copy), "Same endpoints on a different cable");
+            cable.SetAttributeValue("P1100", "M1");
+            foreach (var name in new[] { "P31002", "P31004", "P31006", "P31011", "P31025", "P31048",
+                "P31049", "P31050", "P31059", "P31065", "P31142" })
+            {
+                string initial = (string)properties.Attribute(name);
+                properties.SetAttributeValue(name, "2");
+                Assert.True(key != NativeModelIndex.ConnectionKey(copy), "Changed " + name);
+                Assert.True(NativeModelIndex.ConnectionChanges(new[] { original }, new[] { copy })
+                    .First().Contains(name.Substring(1)), "Identify changed property " + name);
+                properties.SetAttributeValue(name, initial);
+            }
+            properties.SetAttributeValue("P31049", null);
+            Assert.True(key != NativeModelIndex.ConnectionKey(copy), "Lost shield on a connected wire");
+            var changed = NativeModelIndex.ConnectionChanges(new[] { original, copy }, new[] { copy, copy }).ToArray();
+            Assert.Equal(2, changed.Length, "One of two parallel wires lost a shield");
+        }
+
+        public static void RoutingPath()
+        {
+            var original = TestLink(1, 10, 2, 20, 4, 0);
+            var copy = TestLink(2, 10, 2, 20, 4, 0);
+            foreach (var path in new[] { original, copy })
+            {
+                path.Fields.Name = "O166";
+                path.Fields.SetAttributeValue("A2551", "0/-1/2;3/4/5");
+                path.Fields.SetAttributeValue("A2552", "185/2;185/2;185/3");
+            }
+            string key = NativeModelIndex.ConnectionKey(original);
+            copy.Fields.SetAttributeValue("A2551", "4.6E-16/-1/2;3/4/5");
+            Assert.Equal(key, NativeModelIndex.ConnectionKey(copy), "PXF round trip near zero");
+            foreach (var points in new[] { "0/-1/2;3/4/5.000001", "3/4/5;0/-1/2", "0/-1/2", null })
+            {
+                copy.Fields.SetAttributeValue("A2551", points);
+                Assert.True(key != NativeModelIndex.ConnectionKey(copy), "Changed path " + points);
+            }
+            copy.Fields.SetAttributeValue("A2551", "0/-1/2;3/4/5");
+            copy.Fields.SetAttributeValue("A2552", "185/2;185/3");
+            Assert.True(key != NativeModelIndex.ConnectionKey(copy), "Lost repeated segment");
+            Assert.True(NativeModelIndex.ConnectionChanges(new[] { original }, new[] { copy })
+                .First().Contains("маршрут 3D"), "Identify route mismatch");
+            copy.Fields.SetAttributeValue("A2551", "1/2;3/4/5");
+            Invalid(() => NativeModelIndex.ConnectionKey(copy));
+        }
+
+        public static void JumperChanges()
+        {
+            var old = TestLink(1, 10, 5, 20, 4, 0);
+            var replacement = TestLink(2, 10, 5, 20, 4, 0);
+            var other = TestLink(3, 10, 0, 20, 0, 0);
+            old.Fields.SetAttributeValue("A1383", "7");
+            replacement.Fields.SetAttributeValue("A1383", "10");
+            var single = NativeModelIndex.ConnectionChanges(new[] { old }, new[] { replacement, other }).First();
+            Assert.True(single.Contains("18/2") && single.Contains("определение"), "Prefer exact pins");
+            var moved = NativeModelIndex.ConnectionChanges(new[] { old }, new[] { other }).First();
+            Assert.True(moved.Contains("индексы выводов"), "Changed pin assignment");
+            Assert.True(!NativeModelIndex.ConnectionChanges(new[] { old }, new[] { replacement, replacement })
+                .First().Contains("Отличия"), "Multiple candidate replacements");
+            Assert.True(!NativeModelIndex.ConnectionChanges(new[] { old, old }, new[] { replacement })
+                .First().Contains("Отличия"), "Multiple candidate originals");
+        }
+
         public static void ConnectionChanges()
         {
             var old = TestLink(1, 10, 2, 20, 4, 30);
