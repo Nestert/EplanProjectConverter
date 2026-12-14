@@ -7,8 +7,8 @@ using System.Runtime.Versioning;
 [assembly: AssemblyProduct("EPLAN Project Converter")]
 [assembly: ComVisible(false)]
 [assembly: Guid("00122208-561f-4de4-a9b4-e7e45c4a229c")]
-[assembly: AssemblyVersion("1.3.0.4")]
-[assembly: AssemblyFileVersion("1.3.0.4")]
+[assembly: AssemblyVersion("1.3.0.5")]
+[assembly: AssemblyFileVersion("1.3.0.5")]
 #if EPLAN29
 [assembly: AssemblyDescription("EPLAN 2.9")]
 #elif EPLAN2023

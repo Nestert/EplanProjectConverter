@@ -17,10 +17,10 @@ namespace Company.EplAddin.ProjectConverter
     {
         // EPLAN owns wrappers returned by accessors and queries. Disposing them may invalidate shared native handles.
         // Run on EPLAN's thread. No generation, write, global filters or persistent API handles.
-        internal static ProjectSnapshot Capture(Project project)
+        internal static ProjectSnapshot Capture(Project project, NativeModelIndex archive)
         {
             if (project == null || !project.IsValid || !project.IsOpen) throw new InvalidOperationException();
-            var reader = new Reader();
+            var reader = new Reader(archive);
             var snapshot = reader.Result;
             snapshot.Diagnostics = delegate(string line) { ConverterLog.Info("snapshot.section", line); };
             using (var finder = new DMObjectsFinder(project))
@@ -115,6 +115,13 @@ namespace Company.EplAddin.ProjectConverter
 
         private sealed class Reader
         {
+            private readonly NativeModelIndex _archive;
+
+            internal Reader(NativeModelIndex archive)
+            {
+                _archive = archive;
+            }
+
             internal readonly ProjectSnapshot Result = new ProjectSnapshot();
             private readonly Dictionary<int, string> _userProperties = new Dictionary<int, string>();
             private string _projectDirectory;
@@ -267,10 +274,24 @@ namespace Company.EplAddin.ProjectConverter
                 var viewPart = placement as ViewPart;
                 if (viewPart != null)
                 {
-                    var source = viewPart.Source;
-                    var model = source as Function3D;
-                    fields.Add(source == null ? null : source.GetType().Name);
-                    fields.Add(model == null ? null : model.Name);
+                    // Source throws for a ViewPart whose connection is already absent
+                    // in the backup. Both closed copies must preserve the exact R2708,
+                    // parent, drawing block and missing status for this same part.
+                    string key = viewPart.TypeIdentifier + "/" + viewPart.ObjectIdentifier;
+                    var missing = _archive == null ? null : _archive.MissingViewSource(key);
+                    if (missing != null)
+                    {
+                        fields.Add("UnresolvedViewConnection");
+                        fields.Add(key);
+                        fields.Add(missing);
+                    }
+                    else
+                    {
+                        var source = viewPart.Source;
+                        var model = source as Function3D;
+                        fields.Add(source == null ? null : source.GetType().Name);
+                        fields.Add(model == null ? null : model.Name);
+                    }
                     fields.Add(viewPart.PropertyPlacements.Length);
                 }
                 var holder = placement as PlaceHolder;

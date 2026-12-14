@@ -178,7 +178,7 @@ namespace Company.EplAddin.ProjectConverter
             if (!File.Exists(path))
             {
                 if (File.Exists(path + ".started")) File.WriteAllText(Path.Combine(_root, "review.required"), "no reply");
-                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.4 и лицензию.");
+                throw new InvalidOperationException("Нет ответа EPLAN " + version + ". Проверьте регистрацию плагина 1.3.0-preview.5 и лицензию.");
             }
             var reply = EplanProcessLauncher.Read<WorkerReply>(path);
             if (exitCode != 0 && (reply == null || string.IsNullOrEmpty(reply.Error)))
@@ -260,6 +260,9 @@ namespace Company.EplAddin.ProjectConverter
                 (_job.TransferInput || _request.Direct) ? "Архив EPLAN " + _job.TargetVersion + " восстановлен. Страницы, обозначения функций и число соединений сверены. Возможны потери при обмене EPJ. Проверьте схемы и 3D." :
                 "Архив восстановлен в EPLAN " + _job.TargetVersion + ". Данные после восстановления совпадают с обновлённой копией.") +
                 " SHA-256 " + reply.ArchiveHash;
+            if (_request.Offline && reply.MissingViewSources > 0)
+                _result.Message += " Внимание! В исходном архиве есть ссылки модельных видов на отсутствующие соединения (" +
+                    reply.MissingViewSources + "). Ссылки сохранены. Проверьте модельные виды перед использованием.";
         }
 
         private void Finish()

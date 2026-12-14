@@ -68,7 +68,10 @@ namespace Company.EplanProjectConverter.Tests
             tests.Run("Cable and embedded connection", NativeRecordTests.EmbeddedCable);
             tests.Run("Compare potential membership, not generated ID", NativeRecordTests.NetworkMembership);
             tests.Run("Native model multiplicity", NativeRecordTests.ModelIndex);
+            tests.Run("View part preserves existing and unresolved connection references", NativeRecordTests.ViewSource);
             tests.Run("Native connection endpoints", NativeRecordTests.Connections);
+            tests.Run("Instance 2717 reference arrays and repeated scalar fields", NativeRecordTests.ReferenceArray2717);
+            tests.Run("Nested dimension text and units", NativeRecordTests.DimensionText);
             tests.Run("Long article references and table identity", NativeRecordTests.LongReference);
             tests.Run("Native object records and compressed continuations", NativeRecordTests.Run);
             tests.Run("Ordinary 2026 backup from 2023", Direct);

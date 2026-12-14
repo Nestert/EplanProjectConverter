@@ -69,6 +69,7 @@ namespace Company.EplanProjectConverter.Core
 
     public sealed class WorkerReply
     {
+        public int MissingViewSources { get; set; }
         public string InputHash { get; set; }
         public string PayloadHash { get; set; }
         public string Id { get; set; }

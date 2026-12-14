@@ -36,13 +36,16 @@ namespace Company.EplanProjectConverter.Core
             result.Number = (string)result.Value(1273);
             result.Variant = (string)result.Value(1274);
             var quantity = result.Value(1275);
+            // A zero count may be omitted in O68. The catalog still requires
+            // the matching P20102_n value on an ordinary part's owner.
             result.Quantity = (int)(quantity ?? 0);
             int flags = (int)(result.Value(1279) ?? 0);
             result.AssemblyMember = (flags & 8) != 0;
             result.Assembly = (flags & 16) != 0;
             if (result.Owner != NativeRecordReader.Big(row.Header, 24, 2) + "/" + NativeRecordReader.Big(row.Header, 26, 4)
                 || result.Position != NativeRecordReader.Big(row.Header, 30, 2) || result.Position < 1 ||
-                (result.Number == null) != (result.Variant == null) || (result.Number == null) != (quantity == null))
+                (result.Number == null) != (result.Variant == null) ||
+                (result.Number == null && quantity != null) || (result.Assembly && result.Number != null && quantity == null))
                 throw new InvalidDataException("Неверный владелец, позиция или данные ссылки " + result.Record.Key);
             return result;
         }

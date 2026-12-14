@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Company.EplanProjectConverter.Core
@@ -43,32 +44,40 @@ namespace Company.EplanProjectConverter.Core
             _pending = new HashSet<string>(entries.Select(item => item.Key));
             if (_pending.Count != entries.Length) throw new InvalidDataException("Повтор объекта страницы.");
             _children = entries.ToLookup(item => item.Parent);
-            if (forms)
-            {
-                _blocks = new Dictionary<string, NativeRecord>();
-                _images = new Dictionary<string, NativeObject>();
-                return;
-            }
-            _blocks = backup.Blocks.ToDictionary(row => "5/" + row.Id);
+            _blocks = forms ? new Dictionary<string, NativeRecord>() : backup.Blocks.ToDictionary(row => "5/" + row.Id);
             _images = backup.Geometry.Where(item => item.Kind == 161 &&
-                item.Fields.Any(f => f.Code == 65 && f.Values.Cast<string>().Any(k => k.StartsWith("5/", StringComparison.Ordinal))))
+                item.Fields.Any(f => f.Code == 65 && f.Values.Cast<string>().Any(k => _blocks.ContainsKey(k) || _pending.Contains(k))))
                 .ToDictionary(item => item.Key);
         }
 
         internal IEnumerable<XElement> Read()
         {
+            return Read(null);
+        }
+
+        // Production can flush each dependency immediately, even for a page
+        // with millions of drawing elements. Tests can still read whole trees.
+        internal void WriteTo(XmlWriter writer)
+        {
+            foreach (var unused in Read(writer)) { }
+        }
+
+        private IEnumerable<XElement> Read(XmlWriter writer)
+        {
             foreach (var page in _roots)
             {
                 var root = new XElement(page);
-                Append(root, (string)root.Attribute("A1"), 0);
-                yield return root;
+                if (writer != null) NativePxfWriter.Open(writer, root);
+                Append(root, (string)root.Attribute("A1"), 0, writer);
+                if (writer != null) writer.WriteEndElement();
+                else yield return root;
             }
             if (_pending.Count != 0) throw new InvalidDataException("Есть размещения без родителя на странице.");
             if (_written.Count != _blocks.Count + _images.Count)
                 throw new InvalidDataException("Остались неразмещённые графические блоки.");
         }
 
-        private void Append(XElement parent, string owner, int depth)
+        private void Append(XElement parent, string owner, int depth, XmlWriter writer)
         {
             if (depth > 128) throw new InvalidDataException("Слишком много уровней размещения.");
             foreach (var obj in _children[(string)parent.Attribute("A1")])
@@ -76,14 +85,16 @@ namespace Company.EplanProjectConverter.Core
                 if (!_pending.Remove(obj.Key) || obj.Owner != owner)
                     throw new InvalidDataException("Неоднозначная привязка объекта " + obj.Key);
                 var item = NativeObjectPxf.Encode(obj);
-                Dependencies(parent, item, depth);
-                parent.Add(item);
-                if (obj.Kind == 91) Image(parent, (string)item.Attribute("A1671"));
-                Append(item, owner, depth + 1);
+                Dependencies(parent, item, depth, writer);
+                if (writer == null) parent.Add(item);
+                else NativePxfWriter.Open(writer, item);
+                Append(item, owner, depth + 1, writer);
+                if (writer != null) writer.WriteEndElement();
+                if (obj.Kind == 91) Image(parent, (string)item.Attribute("A1671"), writer);
             }
         }
 
-        private void Dependencies(XElement parent, XElement item, int depth)
+        private void Dependencies(XElement parent, XElement item, int depth, XmlWriter writer)
         {
             foreach (var link in item.DescendantsAndSelf().Attributes("R9"))
             {
@@ -97,18 +108,19 @@ namespace Company.EplanProjectConverter.Core
                 if (_blocks.TryGetValue(key, out row)) obj = NativeObject.Decode(row);
                 else if (!_images.TryGetValue(key, out obj)) throw new InvalidDataException("Не найден блок " + key);
                 var block = NativeObjectPxf.Encode(obj);
-                Dependencies(parent, block, depth + 1);
+                Dependencies(parent, block, depth + 1, writer);
                 foreach (var picture in block.Descendants("S91x5"))
                 {
-                    if (picture.Attribute("R9") == null) Image(parent, (string)picture.Attribute("A1671"));
+                    if (picture.Attribute("R9") == null) Image(parent, (string)picture.Attribute("A1671"), writer);
                 }
-                parent.Add(block);
+                if (writer == null) parent.Add(block);
+                else block.WriteTo(writer);
                 _writing.Remove(key);
                 _written.Add(key);
             }
         }
 
-        private void Image(XElement parent, string path)
+        private void Image(XElement parent, string path, XmlWriter writer)
         {
             if (string.IsNullOrEmpty(path)) return;
             string relative;
@@ -116,7 +128,10 @@ namespace Company.EplanProjectConverter.Core
             else if (path.StartsWith("$IMG\\", StringComparison.OrdinalIgnoreCase)) relative = path.Substring(5);
             else if (path.StartsWith("$(MD_IMG)\\", StringComparison.OrdinalIgnoreCase))
             {
-                relative = _backup.Data.MasterImage(path);
+                // Unarchived master data remains an external A1671 reference.
+                // Never substitute a project file which merely shares its name.
+                relative = _backup.Data.MasterImage(path, true);
+                if (relative == null) return;
                 path = "$(IMG)\\" + relative.Replace('/', '\\');
             }
             else throw new InvalidDataException("Изображение вне архива " + path);
@@ -130,8 +145,10 @@ namespace Company.EplanProjectConverter.Core
                 hex[2 * i] = digits[bytes[i] >> 4];
                 hex[2 * i + 1] = digits[bytes[i] & 15];
             }
-            parent.Add(new XElement("ExternalFile", new XAttribute("Path", path), new XAttribute("Coding", "Hex"),
-                new XAttribute("Modification", _backup.Data.Modified(name)), new string(hex)));
+            var file = new XElement("ExternalFile", new XAttribute("Path", path), new XAttribute("Coding", "Hex"),
+                new XAttribute("Modification", _backup.Data.Modified(name)), new string(hex));
+            if (writer == null) parent.Add(file);
+            else file.WriteTo(writer);
         }
     }
 }

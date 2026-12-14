@@ -88,9 +88,9 @@ namespace Company.EplanProjectConverter.Core
                     int byteCount = fields.Integer();
                     if (byteCount < 1 || size != 4L + byteCount) throw new InvalidDataException("Неверный размер BRep.");
                     return new object[] { fields.Bytes(byteCount) };
-                case 261: case 2012: case 3024: case 2854: case 2864: case 2866:
+                case 261: case 262: case 2012: case 3024: case 2854: case 2864: case 2866:
                 case 65: case 66: case 185: case 186: case 199: case 621: case 622: case 683: case 2098:
-                case 2710: case 2711: case 2718: case 2722: case 2726: case 3041: case 3042: case 3043: case 1896: case 1900: case 4056: break;
+                case 2710: case 2711: case 2717: case 2718: case 2722: case 2726: case 3041: case 3042: case 3043: case 1896: case 1900: case 4056: break;
                 default: throw new InvalidDataException("Неизвестный массив объекта " + code);
             }
             int length = fields.Integer();
@@ -110,12 +110,12 @@ namespace Company.EplanProjectConverter.Core
             switch (code)
             {
                 case 1278: case 624: case 247: case 822: case 824: case 825: case 827:
-                case 1422: case 1423: case 1433: case 1434: case 2847: case 2865: case 2868: case 2882: case 2884: case 4071:
+                case 1422: case 1423: case 1433: case 1434: case 1435: case 2847: case 2865: case 2868: case 2882: case 2884: case 4071:
                 case 61: case 68: case 69: case 23: case 416: case 558: case 623: case 682: case 684: case 693: case 863:
                 case 1654: case 1656: case 1721: case 1722: case 1725: case 1729: case 2096:
                 case 2097: case 4074: case 212: case 219: case 2751: case 3072:
                 case 947: case 949: case 2453: case 2455: case 2456: case 4051: case 4052: case 4064:
-                case 147: case 148: case 162: case 164: case 166: case 170: case 172: case 174: case 182:
+                case 147: case 148: case 162: case 164: case 166: case 170: case 172: case 174: case 176: case 182: case 794:
                 case 189: case 404: case 405: case 406: case 792: case 901: case 952: case 953: case 954:
                 case 966: case 969: case 1061: case 1063: case 1263: case 1803: case 2625: case 4025:
                     return fields.Byte();
@@ -127,13 +127,13 @@ namespace Company.EplanProjectConverter.Core
                 case 81: case 85: case 2981: case 24: case 431: case 687: case 689: case 696: case 702: case 793: case 861:
                 case 1733: case 1728: case 1900: case 1911: case 2709: case 2712: case 2713: case 2716:
                 case 2719: case 2752: case 2753:
-                case 2725: case 506: case 941: case 942: case 943: case 944: case 945: case 946: case 2451: case 2452: case 4079:
+                case 2723: case 2725: case 506: case 941: case 942: case 943: case 944: case 945: case 946: case 2451: case 2452: case 4079:
                 case 3: case 4: case 167: case 168: case 169: case 192: case 411: case 412: case 413:
                 case 503: case 690: case 771: case 772: case 773: case 774: case 951: case 964: case 965:
                 case 1261: case 1262: case 1381: case 1382: case 1383: case 2486: case 2488:
                     return fields.Word();
-                case 2099: case 216: case 1275: case 1279: case 1603: case 2056: case 955: case 4040:
-                case 1430: case 1435: case 135: case 2030: case 2867: case 2925: case 4057: case 4069:
+                case 13: case 14: case 2099: case 216: case 1275: case 1279: case 1603: case 2056: case 955: case 4040:
+                case 1430: case 135: case 2030: case 2867: case 2886: case 2925: case 4057: case 4069:
                 case 66: case 415: case 695: case 701: case 1674: case 1675: case 1784:
                 case 4013: case 195: case 1801: case 2487: case 2619: case 4000: case 4001:
                     return fields.Integer();
@@ -142,7 +142,9 @@ namespace Company.EplanProjectConverter.Core
                 case 2909: case 2927: case 2928: case 3082:
                 case 84: case 65: case 683: case 698: case 1906: case 2098: case 2705: case 2708: case 2710:
                 case 2711: case 2717: case 2718: case 2784: case 4056:
-                case 2722: case 2724: case 2726: case 948: case 7: case 9: case 199: case 401: case 402: case 982: case 984: case 985: case 989: case 991: case 992:
+                case 2722: case 2724: case 2726: case 948: case 7: case 9: case 199: case 401: case 402:
+                case 981: case 982: case 983: case 984: case 985: case 986: case 987:
+                case 988: case 989: case 990: case 991: case 992: case 993: case 994:
                 case 1031: case 2481: case 2801: case 2802: case 4042:
                     return fields.Reference();
                 case 62: case 2852: case 2869: case 3086: case 3173: case 3186: return fields.Long();
@@ -153,13 +155,13 @@ namespace Company.EplanProjectConverter.Core
                 case 2864: case 3023: case 3024: case 3032: case 3033: case 3035: case 3036: case 3037:
                 case 3038: case 3039: case 3081: case 3171: case 3172: case 3181: case 4070:
                     return fields.Text();
-                case 82: case 86: case 2982: case 63: case 67: case 22: case 1671: case 1732: case 1770: case 1896: case 1913:
+                case 82: case 86: case 2982: case 63: case 67: case 22: case 1671: case 1730: case 1732: case 1770: case 1896: case 1913:
                 case 2011: case 2012: case 2821: case 2822:
-                case 971: case 1691: case 511: case 950: case 2454: case 2457:
+                case 971: case 975: case 1691: case 1692: case 511: case 950: case 2454: case 2457:
                 case 145: case 161: case 163: case 165: case 175: case 185: case 186: case 194: case 902:
                 case 972: case 973: case 974: case 976: case 977: case 978: case 2489: case 4023: case 4068:
                     return fields.Text();
-                case 261: case 262: case 557: case 1429: case 2904: case 83: case 622: case 1653: case 1752: case 1772: case 2714:
+                case 261: case 262: case 557: case 1429: case 2904: case 83: case 622: case 1653: case 1720: case 1752: case 1772: case 2714:
                 case 414: case 553: case 554: case 751: case 754: case 961: case 962: case 967: case 968:
                 case 1655: case 2054: case 2604: case 2607: case 2608: case 2621: case 2623: case 3042:
                     return fields.Bytes(8);

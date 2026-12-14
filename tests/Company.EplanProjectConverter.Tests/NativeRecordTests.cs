@@ -67,6 +67,9 @@ namespace Company.EplanProjectConverter.Tests
             Assert.Equal("91b6b0f8/motor.png", archive.MasterImage(@"$(md_img)\stöber\motor.png"), "Unicode hash");
             Assert.Equal("Mbc146770/drawing.png", archive.MasterImage(@"$(MD_IMG)\drawing.png"), "Archive prefix");
             Invalid(() => archive.MasterImage(@"$(MD_IMG)\ambiguous.png"));
+            Invalid(() => archive.MasterImage(@"$(MD_IMG)\ambiguous.png", true));
+            Assert.True(archive.MasterImage(@"$(MD_IMG)\unknown\part.jpg", true) == null, "Keep external master reference");
+            Invalid(() => archive.MasterImage(@"$(MD_IMG)\..\part.jpg", true));
             Invalid(() => archive.MasterImage(@"$(md_img)\unknown\part.jpg"));
             Invalid(() => archive.MasterImage(@"$(md_img)\..\part.jpg"));
         }
@@ -99,6 +102,15 @@ namespace Company.EplanProjectConverter.Tests
             Assert.Equal(4, part.Position, "Position");
             Assert.Equal("V", part.Variant, "Variant");
             Assert.Equal(3, part.Quantity, "Quantity");
+            Array.Clear(data, 68, 6);
+            Assert.Equal(0, read().Quantity, "Native zero quantity omitted from the index");
+            data[64] = 0;
+            data[65] = 0;
+            data[66] = 0;
+            Invalid(() => read());
+            data[64] = 90;
+            data[65] = 239;
+            data[66] = 86;
             data[31] = 3;
             Invalid(() => read());
             data[31] = 4;
@@ -196,6 +208,9 @@ namespace Company.EplanProjectConverter.Tests
             var output = NativeObjectPxf.Encode(NativeObject.Decode(row));
             Assert.Equal("40;42", (string)output.Attribute("A261"), "Frame divisions");
             Assert.Equal("-1", (string)output.Attribute("A901"), "Frame type");
+            row.Body[10] = 6;
+            output = NativeObjectPxf.Encode(NativeObject.Decode(row));
+            Assert.Equal("40;42", (string)output.Attribute("A262"), "Frame row divisions");
             row.Body[15] = 3;
             Invalid(() => NativeObject.Decode(row));
         }
@@ -241,6 +256,47 @@ namespace Company.EplanProjectConverter.Tests
 
         public static void Symbols()
         {
+            var instances = new System.Collections.Generic.HashSet<string> { "144/7" };
+            var detached = new XElement("O5", new XAttribute("A65", "144/8"));
+            Assert.True(NativeSymbolLibrary.HasMissingPlacements(detached, instances), "Deleted placement");
+            detached.SetAttributeValue("A65", "144/8;144/7");
+            Assert.True(!NativeSymbolLibrary.HasMissingPlacements(detached, instances), "Still used");
+            detached.SetAttributeValue("A65", "144/8");
+            detached.Add(new XElement("S144x5", new XAttribute("R9", "5/7")));
+            Assert.True(!NativeSymbolLibrary.HasMissingPlacements(detached, instances), "Nested dependency");
+            Assert.True(!NativeSymbolLibrary.HasMissingPlacements(new XElement("O5"), instances), "No evidence");
+            Assert.True(!NativeSymbolLibrary.HasMissingPlacements(new XElement("O5", new XAttribute("A65", "144/")), instances), "Invalid link");
+            var blob = new byte[256];
+            blob[1] = 7;
+            blob[5] = 9;
+            blob[8] = blob[9] = 255;
+            blob[10] = 1;
+            blob[255] = 10;
+            var slot = new byte[134];
+            slot[3] = 9;
+            slot[5] = 34;
+            slot[32] = 3;
+            slot[133] = 10;
+            slot[25] = 45;
+            slot[29] = 7;
+            var symbolIndex = new byte[4 * 4096];
+            symbolIndex[0] = 254;
+            symbolIndex[1] = 83;
+            symbolIndex[6] = 15;
+            symbolIndex[7] = 255;
+            symbolIndex[14] = 133;
+            symbolIndex[36] = 1;
+            symbolIndex[4096 + 23] = 4;
+            new byte[] { 0, 17, 0, 0, 45, 0, 0, 0, 7, 0, 0, 0, 1, 0, 0, 0, 1 }.CopyTo(symbolIndex, 3 * 4096);
+            new byte[] { 97, 234, 34, 0, 9, 0, 0, 0, 95, 236 }.CopyTo(slot, 33);
+            for (int i = 43; i < 133; i++) slot[i] = 65;
+            new byte[] { 66, 67, 68, 0, 255, 255 }.CopyTo(blob, 11);
+            Func<NativeObject> readSymbol = () => NativeObject.Decode(new NativeRecordReader(blob, new byte[1])
+                .Read("Symbol/Instance", symbolIndex, slot).Single());
+            Assert.Equal(new string('A', 90) + "BCD", (string)readSymbol().Fields.Single().Values.Single(),
+                "Full legacy symbol text continuation");
+            blob[10] = 2;
+            Invalid(() => readSymbol());
             var reader = new NativeRecordReader(new byte[1], new byte[1]);
             var index = new byte[64];
             index[0] = 0xfe;
@@ -314,6 +370,13 @@ namespace Company.EplanProjectConverter.Tests
                 var data = buffer.ToArray();
                 Assert.Equal("#,1,1{20,2,16,1>{}{}4,1,1.25/-3.5/7,0,0,0,0}",
                     NativeGeometryStream.Decode(data), "Mesh coordinates");
+                var material = data.Take(16).Concat(new byte[] { 17, 3, 10, 0, 0, 0, 0, 8, 0, 0, 0,
+                    12, 0, 0, 0, 0, 0, 0, 0 }).Concat(data.Skip(24)).ToArray();
+                material[8] += 11;
+                Assert.Equal("#,1,1{20,2,16,1>{17,3,16,12,*}{}4,1,1.25/-3.5/7,0,0,0,0}",
+                    NativeGeometryStream.Decode(material), "Material reference before line style");
+                material[31] = 1;
+                Invalid(() => NativeGeometryStream.Decode(material));
                 data[36] = 2;
                 Invalid(() => NativeGeometryStream.Decode(data));
                 data[36] = 1;
@@ -327,6 +390,10 @@ namespace Company.EplanProjectConverter.Tests
 
         public static void GeometryStreams()
         {
+            byte[] jpeg = { 17, 2, 0, 0, 0, 0, 0, 11, 0, 0, 0, 1, 2, 0, 4, 0, 0, 0, 255, 216, 255, 217 };
+            Assert.Equal("#,1,1{1,2,16,1,2,4,255,216,255,217}", NativeGeometryStream.Decode(jpeg), "Image format 2");
+            jpeg[12] = 3;
+            Invalid(() => NativeGeometryStream.Decode(jpeg));
             byte[] vector = { 17, 0, 3, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0 };
             Assert.Equal("#,1,1{5,0,16,0}", NativeMateStream.Decode(4024, vector), "Empty vector");
             vector[11] = 2;
@@ -337,6 +404,95 @@ namespace Company.EplanProjectConverter.Tests
             Assert.Equal("#,1,1{13,1,16,0}", NativeMateStream.Decode(2581, vector), "NC vector");
             vector[7] = 0;
             Invalid(() => NativeMateStream.Decode(2581, vector));
+        }
+
+        public static void DimensionText()
+        {
+            var index = new byte[64];
+            index[0] = 0xfe;
+            index[1] = 0x53;
+            index[14] = 187;
+            index[36] = 1;
+            var data = new byte[192];
+            data[3] = 21;
+            data[5] = 97;
+            data[187] = 10;
+            data[35] = data[36] = 255;
+            new byte[] { 97, 234, 97, 0, 21, 0, 0, 0, 55, 241, 94, 0,
+                34, 241, 195, 152, 0, 36, 241, 32, 208, 188, 208, 188, 0, 255, 255 }.CopyTo(data, 37);
+            var reader = new NativeRecordReader(new byte[1], new byte[1]);
+            var row = reader.Read("Instance", index, data).Single();
+            var child = NativeObjectPxf.Encode(NativeObject.Decode(row)).Element("S94x1751");
+            Assert.Equal("Ø", (string)child.Attribute("A1730"), "Diameter prefix");
+            Assert.Equal(" мм", (string)child.Attribute("A1732"), "Dimension unit after prefix");
+        }
+
+        public static void ViewSource()
+        {
+            var connections = new System.Collections.Generic.Dictionary<string, string> { { "166/12", "path" } };
+            var view = new XElement("O191", new XAttribute("A1", "191/7"), new XAttribute("R2708", "166/12"));
+            Assert.True(NativeModelIndex.MissingViewConnection(view, connections) == null, "Existing connection");
+            view.SetAttributeValue("R2708", "166/13");
+            Assert.Equal("166/13", NativeModelIndex.MissingViewConnection(view, connections), "Missing connection");
+            view.SetAttributeValue("R2708", "180/13");
+            Assert.True(NativeModelIndex.MissingViewConnection(view, connections) == null, "Cannot excuse other source types");
+            view.SetAttributeValue("R2708", "166/0");
+            Assert.True(NativeModelIndex.MissingViewConnection(view, connections) == null, "Invalid ID");
+            view.SetAttributeValue("R2708", "166/13");
+            view.Name = "O190";
+            Assert.True(NativeModelIndex.MissingViewConnection(view, connections) == null, "Wrong placement type");
+        }
+
+        public static void ReferenceArray2717()
+        {
+            var index = new byte[64];
+            index[0] = 0xfe;
+            index[1] = 0x53;
+            index[14] = 187;
+            index[36] = 1;
+            var bytes = new byte[192];
+            bytes[3] = 21;
+            bytes[5] = 190;
+            bytes[187] = 10;
+            bytes[35] = bytes[36] = 255;
+            var reader = new NativeRecordReader(new byte[1], new byte[1]);
+            Func<NativeObject> read = () => NativeObject.Decode(reader.Read("Instance", index, bytes).Single());
+            using (var writer = new BinaryWriter(new MemoryStream(bytes)))
+            {
+                writer.BaseStream.Position = 37;
+                writer.Write((ushort)60001);
+                writer.Write((ushort)190);
+                writer.Write(21);
+                writer.Write((ushort)(896 + (2717 >> 8)));
+                writer.Write((byte)(2717 & 255));
+                writer.Write(4 + 3 * 6);
+                writer.Write(3);
+                foreach (var id in new[] { 90100, 31, 90100 })
+                {
+                    writer.Write((ushort)180);
+                    writer.Write(id);
+                }
+                writer.Write((ushort)(60000 + 2717));
+                writer.Write((ushort)180);
+                writer.Write(32);
+                writer.Write((ushort)(60000 + 2719));
+                writer.Write((ushort)2);
+            }
+            var node = NativeObjectPxf.Encode(read());
+            Assert.Equal("180/90100;180/31;180/90100;180/32", (string)node.Attribute("A2717"), "Ordered links");
+            Assert.Equal("2", (string)node.Attribute("A2719"), "Following field");
+            var symbol = (byte[])bytes.Clone();
+            symbol[5] = symbol[39] = 42;
+            Array.Clear(symbol, 45, 142);
+            new byte[] { 121, 237, 2, 0, 122, 237, 1, 77, 239, 0, 0, 78, 239, 72, 0, 79, 239, 1 }.CopyTo(symbol, 45);
+            var instance = NativeObjectPxf.Encode(NativeObject.Decode(reader.Read("Instance", index, symbol).Single()));
+            Assert.Equal("1", (string)instance.Attribute("A794"), "Byte following symbol orientation");
+            Assert.Equal("72", (string)instance.Attribute("A1262"), "Symbol number after field 794");
+            bytes[48] = 21;
+            Invalid(() => read());
+            bytes[48] = 22;
+            bytes[52] = 4;
+            Invalid(() => read());
         }
 
         public static void PlacementFields()

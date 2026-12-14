@@ -108,6 +108,11 @@ namespace Company.EplanProjectConverter.Core
                     Set(node, -1, 1416);
                     Set(node, "", 2187);
                 }
+                else if (kind == 76 && legacyText.HasValue)
+                {
+                    ProjectDefaults(node, kind);
+                    Set(node, 0, 189);
+                }
                 else if (kind == 18)
                 {
                     Set(node, 0, 3, 13, 14, 189, 204, 207, 220, 4006);
@@ -140,7 +145,7 @@ namespace Company.EplanProjectConverter.Core
                 if (code == 2 || code == 6 || code == 624 || code == 821) continue;
                 if (code == 502 && group.All(f => f.Values.All(v => Format(code, v) == "65535/2147483647/0"))) continue;
                 if (kind == 54 && code == 4040 && group.All(f => f.Values.All(v => (int)v == 0))) continue;
-                if ((kind == 76 && code == 1421) || code == 189 || code == 195 || code == 401 || code == 402 || (code >= 971 && code <= 992))
+                if ((kind == 76 && code == 1421 && parentField == 0) || code == 189 || code == 195 || code == 401 || code == 402 || (code >= 971 && code <= 992))
                     continue; // Native ownership, page and structure indexes.
                 var values = group.SelectMany(f => f.Values);
                 if (code == 65) values = values.Where(v => (string)v != "65535/2147483647");
@@ -194,7 +199,7 @@ namespace Company.EplanProjectConverter.Core
             switch (code)
             {
                 case 203: case 206: case 121: case 122: case 2028: case 2841: case 2902: case 2903:
-                case 2909: case 2927: case 2928: case 3082:
+                case 1421: case 2909: case 2927: case 2928: case 3082:
                 case 84: case 698: case 1906: case 2705: case 2708: case 2784:
                 case 948: case 7: case 9: case 1031: case 2481: case 2801: case 2802: case 4042: return true;
                 default: return false;
@@ -326,6 +331,11 @@ namespace Company.EplanProjectConverter.Core
                     break;
                 case "S99x2043": case "S99x5": case "S99x2922":
                     Set(node, 0, 3, 13, 14, 189, 1792, 1793, 1795);
+                    if (node.Name == "S99x5")
+                    {
+                        Set(node, 0, 1381);
+                        Set(node, -1, 1382, 1383);
+                    }
                     Set(node, -1, 1794);
                     break;
                 case "S223x2844":

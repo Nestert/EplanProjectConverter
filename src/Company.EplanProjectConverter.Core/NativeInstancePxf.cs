@@ -12,7 +12,7 @@ namespace Company.EplanProjectConverter.Core
                 case 44: case 90: case 142:
                 case 42: case 53: case 83: case 89: case 91: case 97: case 98: case 106:
                 case 128: case 130: case 144: case 190: case 191: case 205: case 231:
-                case 241: case 255: case 268:
+                case 241: case 255: case 268: case 269:
                     break;
                 default: return false;
             }
@@ -24,7 +24,7 @@ namespace Company.EplanProjectConverter.Core
                     Set(node, "", 22);
                     Set(node, -1, 24);
                     return true;
-                case 26: Set(node, 1, 431); return true;
+                case 26: case 269: Set(node, 1, 431); return true;
                 case 144: return true;
                 case 98:
                     Set(node, "0/0", 1781);
@@ -102,6 +102,7 @@ namespace Company.EplanProjectConverter.Core
                     }
                     break;
                 case 97:
+                    Set(node, 1, 1752);
                     Set(node, 0, 1762, 1765, 1771, 1772);
                     Set(node, "", 1770);
                     break;

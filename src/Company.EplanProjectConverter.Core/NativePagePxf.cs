@@ -47,7 +47,7 @@ namespace Company.EplanProjectConverter.Core
             var ranks = locations.ToDictionary(item => (string)item.Attribute("A1"), item => (double)item.Attribute("A83"));
             return pages.Select(row =>
             {
-                var order = new double[3];
+                var order = new double[7];
                 var node = Decode(row, (slot, key) =>
                 {
                     if (!ranks.TryGetValue(key, out order[slot]))
@@ -55,6 +55,7 @@ namespace Company.EplanProjectConverter.Core
                 });
                 return new { Node = node, Order = order };
             }).OrderBy(p => p.Order[0]).ThenBy(p => p.Order[1]).ThenBy(p => p.Order[2])
+                .ThenBy(p => p.Order[3]).ThenBy(p => p.Order[4]).ThenBy(p => p.Order[5]).ThenBy(p => p.Order[6])
                 .ThenBy(p => PagePart(p.Node, "P11012"), StringComparer.Ordinal)
                 .ThenBy(p => PagePart(p.Node, "P11013"), StringComparer.Ordinal).Select(p => p.Node).ToArray();
         }
@@ -97,11 +98,10 @@ namespace Company.EplanProjectConverter.Core
                 {
                     fields.Integer(); // Internal identifiers absent from O4.
                 }
-                else if ((code >= 982 && code <= 986 && code % 2 == 0) ||
-                    (code >= 989 && code <= 993 && code % 2 == 1))
+                else if (code >= 981 && code <= 994)
                 {
                     string key = fields.Reference();
-                    if (rank != null && code <= 986) rank((code - 982) / 2, key);
+                    if (rank != null && code <= 987) rank(code - 981, key);
                 }
                 else node.SetAttributeValue("A" + code, PageValue(fields, code));
             }

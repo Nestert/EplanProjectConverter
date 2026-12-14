@@ -82,7 +82,7 @@ namespace Company.EplanProjectConverter.Core
             }
         }
 
-        private static void Open(XmlWriter xml, XElement header)
+        internal static void Open(XmlWriter xml, XElement header)
         {
             xml.WriteStartElement(header.Name.LocalName);
             foreach (var field in header.Attributes()) xml.WriteAttributeString(field.Name.LocalName, field.Value);
@@ -120,16 +120,25 @@ namespace Company.EplanProjectConverter.Core
                 xml.WriteEndElement();
             }
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var form in new NativePageTree(source, true, files).Read()) form.WriteTo(xml);
+            new NativePageTree(source, true, files).WriteTo(xml);
             foreach (var link in connections) link.Fields.WriteTo(xml);
             foreach (var entry in metadata["O116"]) entry.WriteTo(xml);
             foreach (var article in source.Parts.Articles) article.WriteTo(xml);
             foreach (var view in source.PropertyViews) NativeObjectPxf.Encode(view).WriteTo(xml);
             foreach (var item in ProjectPlacements(source)) item.WriteTo(xml);
-            foreach (var page in new NativePageTree(source, false, files).Read()) page.WriteTo(xml);
+            new NativePageTree(source, false, files).WriteTo(xml);
             var tail = new[] { "O219", "O217", "O261", "O263", "O218", "O256", "O254" };
+            var images = source.Geometry.Where(g => HasOwner(g, "219/")).ToDictionary(g => g.Key);
+            var written = new HashSet<string>();
             foreach (var kind in tail)
-                foreach (var item in metadata[kind]) item.WriteTo(xml);
+                foreach (var item in metadata[kind])
+                {
+                    var key = (string)item.Attribute("R9");
+                    if (kind == "O219" && key != null && written.Add(key))
+                        NativeObjectPxf.Encode(images[key]).WriteTo(xml);
+                    item.WriteTo(xml);
+                }
+            if (written.Count != images.Count) throw new InvalidDataException("Не записаны изображения структуры.");
             if (metadata.Any(g => g.Key != "O211" && g.Key != "O116" && !tail.Contains(g.Key)))
                 throw new InvalidDataException("Не определён раздел метаданных.");
             xml.WriteEndElement();
@@ -137,10 +146,15 @@ namespace Company.EplanProjectConverter.Core
             xml.WriteEndDocument();
         }
 
+        private static bool HasOwner(NativeObject item, string prefix)
+        {
+            return item.Fields.Any(f => f.Code == 65 && f.Values.Cast<string>().Any(v => v.StartsWith(prefix, StringComparison.Ordinal)));
+        }
+
         private static IEnumerable<XElement> ProjectPlacements(NativeBackup source)
         {
-            var geometry = source.Geometry.Where(g => !g.Fields.Any(f => f.Code == 65 &&
-                f.Values.Cast<string>().Any(v => v.StartsWith("5/", StringComparison.Ordinal)))).ToDictionary(g => g.Key);
+            var geometry = source.Geometry.Where(g => !HasOwner(g, "5/") && !HasOwner(g, "91/") &&
+                !HasOwner(g, "219/")).ToDictionary(g => g.Key);
             var written = new HashSet<string>();
             foreach (var obj in new[] { source.Instances, source.Functions }.SelectMany(
                 group => group.Where(o => o.Owner == null).OrderBy(NativePageTree.Id)))

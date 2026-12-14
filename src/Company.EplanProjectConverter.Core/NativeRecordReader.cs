@@ -147,15 +147,16 @@ namespace Company.EplanProjectConverter.Core
                 }
                 else if (mode == 3 && table == "Symbol/Instance")
                 {
-                    // Uncompressed record with a final short continuation (legacy .sdb).
+                    // Legacy .sdb stores a single uncompressed continuation. The byte
+                    // at offset 10 is not the payload size. Text and doubles can span slots.
                     Fragment part;
                     Check(_fragments.TryGetValue(Key(layout.TableId, id, 0), out part) &&
                         part.Length == 244 && Big(part.Data, part.Offset + 8, 2) == 65535 &&
                         part.Data[part.Offset + 10] == 1 && !_fragments.ContainsKey(Key(layout.TableId, id, 1)),
                         "Неизвестное продолжение графики символа.");
-                    body = new byte[layout.Capacity + 1];
+                    body = new byte[layout.Capacity + part.Length];
                     Buffer.BlockCopy(data, start, body, 0, layout.Capacity);
-                    body[layout.Capacity] = part.Data[part.Offset + 11];
+                    Buffer.BlockCopy(part.Data, part.Offset + 11, body, layout.Capacity, part.Length);
                 }
                 else
                 {

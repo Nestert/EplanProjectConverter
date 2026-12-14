@@ -13,6 +13,25 @@ namespace Company.EplanProjectConverter.Core
         private readonly Dictionary<string, string[]> _groups = new Dictionary<string, string[]>();
         private const string Connections = "Соединения и выводы";
         private readonly List<KeyValuePair<string, string>> _paths = new List<KeyValuePair<string, string>>();
+        private readonly Dictionary<string, string> _missingViewSources = new Dictionary<string, string>();
+
+        public int MissingViewSourceCount { get { return _missingViewSources.Count; } }
+
+        public string MissingViewSource(string key)
+        {
+            string source;
+            return _missingViewSources.TryGetValue(key, out source) ? source : null;
+        }
+
+        public static string MissingViewConnection(XElement view, IDictionary<string, string> connections)
+        {
+            string key = (string)view.Attribute("R2708");
+            int id;
+            if (view.Name != "O191" || key == null || !key.StartsWith("166/", StringComparison.Ordinal) ||
+                !int.TryParse(key.Substring(4), out id) || id <= 0 || key != "166/" + id ||
+                connections.ContainsKey(key)) return null;
+            return key;
+        }
 
         private NativeModelIndex() { }
 
@@ -106,7 +125,7 @@ namespace Company.EplanProjectConverter.Core
             var members = new List<string>();
             foreach (var field in network.Fields)
             {
-                if (field.Code != 2722 && field.Code != 2724 && field.Code != 2725 && field.Code != 2726)
+                if (field.Code != 2722 && field.Code != 2723 && field.Code != 2724 && field.Code != 2725 && field.Code != 2726)
                     throw new InvalidDataException("Неизвестное поле сети " + field.Code);
                 foreach (var value in field.Values)
                 {
@@ -180,7 +199,7 @@ namespace Company.EplanProjectConverter.Core
 
         private void Capture(IEnumerable<XElement> pages, IEnumerable<NativeObject> functions,
             IEnumerable<NativeConnection> links, IEnumerable<NativeObject> points, IEnumerable<NativeObject> potentials,
-            IEnumerable<string> forms, IEnumerable<string> placements, IEnumerable<XElement> articles,
+            IEnumerable<string> forms, IEnumerable<NativeObject> placements, IEnumerable<XElement> articles,
             IEnumerable<NativePartReference> parts, bool describe = false)
         {
             _groups.Add("Страницы", pages.Select(PageKey).ToArray());
@@ -194,7 +213,7 @@ namespace Company.EplanProjectConverter.Core
             _groups.Add("Точки разрыва", points.Select(x => x.Key).ToArray());
             _groups.Add("Потенциалы", potentials.Select(x => PotentialKey(x, connections)).ToArray());
             _groups.Add("Формы и рамки", forms.ToArray());
-            _groups.Add("Размещения", placements.ToArray());
+            _groups.Add("Размещения", placements.Select(p => PlacementKey(p, connections)).ToArray());
             _groups.Add("Изделия", articles.Select(x => Identity(x, "A1", "A2041", "A2042")).ToArray());
             _groups.Add("Наборы изделий по владельцам", PartKeys(parts, connections));
         }
@@ -231,9 +250,24 @@ namespace Company.EplanProjectConverter.Core
             return form.Name == "O169" ? ContourKey(form, null, null) : (string)form.Attribute("A1");
         }
 
-        private static string PlacementKey(NativeObject item)
+        private string PlacementKey(NativeObject item, IDictionary<string, string> connections)
         {
-            return item.IsFormPlacement ? ContourKey(NativeObjectPxf.Encode(item), item.Parent, item.Owner) : item.Key;
+            if (item.IsFormPlacement) return ContourKey(NativeObjectPxf.Encode(item), item.Parent, item.Owner);
+            if (item.Kind == 191)
+            {
+                var part = NativeObjectPxf.Encode(item);
+                string missing = MissingViewConnection(part, connections);
+                if (missing != null) _missingViewSources.Add(item.Key, missing);
+                string connection;
+                connections.TryGetValue((string)part.Attribute("R2708") ?? "", out connection);
+                return ProjectSnapshot.Digest(item.Key, item.Parent, item.Owner, missing, connection,
+                    Identity(part, "R9", "R2708", "A2719"));
+            }
+            if (item.Kind != 190 && item.Kind != 42 && item.Kind != 97 && item.Kind != 91) return item.Key;
+            var node = NativeObjectPxf.Encode(item);
+            return ProjectSnapshot.Digest(item.Key, item.Parent, item.Owner,
+                Identity(node, "A2717", "A2718", "A2719", "A794", "A1261", "A1262", "A1263", "A1671", "R9"),
+                Identity(node.Element("S94x1751"), "A1730", "A1732"));
         }
 
         public static NativeModelIndex FromSource(NativeBackup source)
@@ -241,7 +275,7 @@ namespace Company.EplanProjectConverter.Core
             var result = new NativeModelIndex();
             result._groups.Add(Files, Attachments(source.Data));
             result.Capture(source.Pages, source.Functions, source.Connections, source.InterruptionPoints,
-                source.Potentials, source.Forms.Select(FormKey), source.Instances.Select(PlacementKey),
+                source.Potentials, source.Forms.Select(FormKey), source.Instances,
                 source.Parts.Articles, source.Parts.References, true);
             return result;
         }
@@ -286,7 +320,7 @@ namespace Company.EplanProjectConverter.Core
                     rows("Connection").Select(NativeConnection.Decode), rows("IPoint").Select(NativeObject.Decode),
                     rows("Potential").Select(NativeObject.Decode), rows("Form").Select(row => row.Kind == 169
                         ? FormKey(NativeObjectPxf.Encode(NativeObject.Decode(row))) : row.Kind + "/" + row.Id),
-                    rows("Instance").Select(NativeObject.Decode).Select(PlacementKey),
+                    rows("Instance").Select(NativeObject.Decode),
                     rows("Article").Select(x => NativeObjectPxf.Encode(NativeObject.Decode(x))),
                     rows("ArticleRef").Select(NativePartReference.Decode));
                 var snapshot = new ProjectSnapshot();

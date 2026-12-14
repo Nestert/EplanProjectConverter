@@ -1,4 +1,4 @@
-Конвертация проекта EPLAN · 1.3.0-preview.4
+Конвертация проекта EPLAN · 1.3.0-preview.5
 EPLAN Electric P8 @EPLAN_VERSION@.x, x64 · @CONFIGURATION@
 
 Для обновления архива .zw1 достаточно плагина в целевой версии EPLAN.

@@ -31,7 +31,7 @@ namespace Company.EplanProjectConverter.Core
 
         // Master-data images are keyed by their original, case-sensitive macro directory.
         // The project may also contain a different file of the same name at the Images root.
-        public string MasterImage(string path)
+        public string MasterImage(string path, bool allowExternal = false)
         {
             if (string.IsNullOrEmpty(path) || !path.StartsWith(@"$(MD_IMG)\", StringComparison.OrdinalIgnoreCase) ||
                 !path.Substring(10).Split('\\').All(ProjectFiles.ValidName))
@@ -43,6 +43,8 @@ namespace Company.EplanProjectConverter.Core
             string suffix = hash.ToString("x8", CultureInfo.InvariantCulture) + "/" + path.Substring(separator + 1);
             string normal = "Images/" + suffix;
             string alternate = "Images/M" + suffix;
+            if (allowExternal && !_files.ContainsKey(normal) && !_files.ContainsKey(alternate))
+                return null;
             if (_files.ContainsKey(normal) == _files.ContainsKey(alternate))
                 throw new InvalidDataException("Нет однозначного изображения мастер-данных " + path);
             return _files.ContainsKey(normal) ? suffix : "M" + suffix;

@@ -198,7 +198,7 @@ namespace Company.EplanProjectConverter.Core
         private void LinkGeometry(List<NativeObject> geometry)
         {
             var links = geometry.ToDictionary(item => item.Key, item => new HashSet<string>());
-            foreach (var source in Functions.Concat(geometry).Concat(Blocks.Select(NativeObject.Decode)))
+            foreach (var source in Functions.Concat(Instances).Concat(geometry).Concat(Blocks.Select(NativeObject.Decode)))
             {
                 foreach (var key in References(source))
                 {
@@ -207,6 +207,13 @@ namespace Company.EplanProjectConverter.Core
                         throw new InvalidDataException("Отсутствует блок геометрии " + key);
                     owners.Add(source.Key);
                 }
+            }
+            foreach (var definition in ProjectObjects.Where(node => node.Name == "O219" && node.Attribute("R9") != null))
+            {
+                string key = (string)definition.Attribute("R9");
+                if (!key.StartsWith("161/", StringComparison.Ordinal) || !links.ContainsKey(key))
+                    throw new InvalidDataException("Не найдено изображение структуры " + key);
+                links[key].Add((string)definition.Attribute("A1"));
             }
             var attached = new HashSet<string>();
             foreach (var item in geometry)
@@ -234,7 +241,7 @@ namespace Company.EplanProjectConverter.Core
             {
                 foreach (var field in network.Fields)
                 {
-                    if (field.Code == 2725) continue;
+                    if (field.Code == 2723 || field.Code == 2725) continue;
                     var targets = field.Code == 2722 ? links : field.Code == 2724 ? functions : field.Code == 2726 ? pages : null;
                     if (targets == null || field.Values.Any(value => !targets.Contains((string)value)))
                         throw new InvalidDataException("Не подтверждены связи потенциала " + network.Key);

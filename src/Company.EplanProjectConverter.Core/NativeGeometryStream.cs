@@ -75,8 +75,10 @@ namespace Company.EplanProjectConverter.Core
             if (type == 0 && version == 2)
             {
                 Require(_input.ReadInt32() == 0 && _input.ReadInt32() == Remaining);
-                Require(_input.ReadByte() == 1 && _input.ReadInt16() == 1);
-                _text.Append("1,2,16,1,1,");
+                Require(_input.ReadByte() == 1);
+                int imageType = _input.ReadInt16();
+                Require(imageType == 1 || imageType == 2);
+                _text.Append("1,2,16,1,").Append(imageType).Append(',');
                 int length = Count(1);
                 Require(length > 0 && length == Remaining);
                 for (int i = 0; i < length; i++) _text.Append(',').Append(ByteText[_input.ReadByte()]);
@@ -87,8 +89,19 @@ namespace Company.EplanProjectConverter.Core
             Require(mesh || (type == 13 && version == 5));
             Require(_input.ReadInt32() == 1 && _input.ReadByte() == 0);
             Require(_input.ReadInt32() == Remaining && _input.ReadInt32() == 1);
-            Require(_input.ReadUInt64() == 0xfffe0000UL);
-            _text.Append(mesh ? "20,2,16,1>{}" : "21,5,16,1>{}");
+            _text.Append(mesh ? "20,2,16,1>" : "21,5,16,1>");
+            if (_input.PeekChar() == 0)
+            {
+                Require(_input.ReadUInt64() == 0xfffe0000UL);
+                _text.Append("{}");
+            }
+            else
+            {
+                Require(_input.ReadByte() == 17 && _input.ReadByte() == 3 && _input.ReadByte() == 10 &&
+                    _input.ReadInt32() == 0 && _input.ReadInt32() == 8);
+                _text.Append("{17,3,16,").Append(_input.ReadUInt32()).Append(",*}");
+                Require(_input.ReadInt32() == 0);
+            }
             Material();
             if (mesh) Mesh();
             else Cuboid();

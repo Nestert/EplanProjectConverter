@@ -220,7 +220,7 @@ namespace Company.EplAddin.ProjectConverter
                         throw new InvalidOperationException("Список страниц отличается от открытого исходного проекта.");
                     if (_transferIndex != null && TransferIndex(project) != _transferIndex)
                         throw new InvalidOperationException("Изменились страницы, обозначения функций или число соединений.");
-                    var snapshot = EplanSnapshotReader.Capture(project);
+                    var snapshot = EplanSnapshotReader.Capture(project, _offlineIndex);
                     ConverterLog.Info("inspect.snapshot", "complete");
                     return snapshot;
                 }
@@ -247,6 +247,9 @@ namespace Company.EplAddin.ProjectConverter
                             VerifyInput(input);
                             var backup = NativeBackup.ReadRecords(input);
                             _offlineIndex = NativeModelIndex.FromSource(backup);
+                            _reply.MissingViewSources = _offlineIndex.MissingViewSourceCount;
+                            if (_reply.MissingViewSources > 0)
+                                _progress("Исходные ссылки вида без соединения", _reply.MissingViewSources.ToString());
                             NativePxfWriter.Create(backup, folder);
                         }
                         Stage("Импорт в EPLAN 2023", delegate { ImportExchange(folder); });

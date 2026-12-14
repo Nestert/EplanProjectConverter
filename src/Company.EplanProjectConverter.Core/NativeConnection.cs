@@ -64,7 +64,7 @@ namespace Company.EplanProjectConverter.Core
                     item.Add(fields.Properties(code));
                     continue;
                 }
-                if (code == 2552 || code == 2555 || code == 211 || code == 4044)
+                if (code == 2552 || code == 2555 || code == 211 || code == 214 || code == 4044)
                 {
                     List<string> list;
                     if (!references.TryGetValue(code, out list)) references.Add(code, list = new List<string>());
@@ -74,10 +74,11 @@ namespace Company.EplanProjectConverter.Core
                 if (!seen.Add(code)) throw new InvalidDataException("Повтор поля соединения " + code);
                 switch (code)
                 {
-                    case 972: case 973: case 976: case 977:
+                    case 971: case 972: case 973: case 974: case 975: case 976: case 977: case 978:
                         fields.Text();
                         break;
-                    case 982: case 984: case 985: case 989: case 991: case 992:
+                    case 981: case 982: case 983: case 984: case 985: case 986: case 987:
+                    case 988: case 989: case 990: case 991: case 992: case 993: case 994:
                         fields.Reference();
                         break;
                     case -2551: case -2552:
@@ -127,7 +128,7 @@ namespace Company.EplanProjectConverter.Core
                 case 189: case 212: case 219: case 220: case 404: case 2558: return fields.Byte();
                 case 201: case 204: case 205: case 207: case 208: case 1381: case 1382: case 1383:
                 case 2554: case 4018: case 4081: return fields.Word();
-                case 4005: case 202: case 214: case 217: case 218: case 402: case 4026: case 4027: case 4042:
+                case 4005: case 202: case 217: case 218: case 402: case 4026: case 4027: case 4042:
                 case 4080: return fields.Reference();
                 case 216: case 4006: case 2553: return fields.Integer();
                 case 221: case 4003: case 4004: case 4029: return fields.Text();

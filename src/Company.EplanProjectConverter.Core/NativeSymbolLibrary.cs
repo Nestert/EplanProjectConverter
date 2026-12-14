@@ -18,6 +18,7 @@ namespace Company.EplanProjectConverter.Core
         public XElement Header { get; private set; }
         public int DetachedVariants { get; private set; }
         public int DetachedInstances { get; private set; }
+        public int DetachedBlocks { get; private set; }
 
         internal NativeSymbolLibrary(NativeArchive archive, string name)
         {
@@ -100,6 +101,41 @@ namespace Company.EplanProjectConverter.Core
             }
         }
 
+        // Some legacy libraries retain blocks from deleted placements. The native
+        // exporter omits them. Never discard a block with a live back-reference.
+        public static bool HasMissingPlacements(XElement block, ISet<string> instances)
+        {
+            var owners = (string)block.Attribute("A65");
+            if (block.Name != "O5" || string.IsNullOrEmpty(owners) ||
+                block.DescendantsAndSelf().Attributes("R9").Any()) return false;
+            foreach (var key in owners.Split(';'))
+            {
+                int id;
+                if (!key.StartsWith("144/", StringComparison.Ordinal) ||
+                    !int.TryParse(key.Substring(4), System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out id) ||
+                    id <= 0 || key != "144/" + id || instances.Contains(key)) return false;
+            }
+            return true;
+        }
+
+        private void AppendBlock(XElement parent, string key, Dictionary<string, NativeRecord> blocks,
+            HashSet<string> written, HashSet<string> visiting, bool legacyText)
+        {
+            if (written.Contains(key)) return;
+            NativeRecord row;
+            if (!blocks.TryGetValue(key, out row))
+                throw new InvalidDataException("Не найден блок символа " + key);
+            if (visiting.Count >= 128 || !visiting.Add(key))
+                throw new InvalidDataException("Цикл блоков символа " + key);
+            var block = Encode(row, legacyText);
+            foreach (var link in block.DescendantsAndSelf().Attributes("R9"))
+                AppendBlock(parent, link.Value, blocks, written, visiting, legacyText);
+            visiting.Remove(key);
+            parent.Add(block);
+            written.Add(key);
+        }
+
         // Stream a single definition with all of its variants. Never materialize an entire XML library.
         public IEnumerable<XElement> Symbols()
         {
@@ -108,6 +144,7 @@ namespace Company.EplanProjectConverter.Core
             var drawings = Read("Instance").ToLookup(r => Parent(r, 45));
             var blocks = Read("Block").ToDictionary(r => r.Kind + "/" + r.Id);
             var written = new HashSet<string>();
+            var visiting = new HashSet<string>();
             var ids = new HashSet<int>(symbols.Select(s => s.Id));
             var active = new HashSet<int>(variants.Where(g => ids.Contains(g.Key)).SelectMany(g => g).Select(r => r.Id));
             DetachedVariants = variants.Where(g => !ids.Contains(g.Key)).Sum(g => g.Count());
@@ -132,20 +169,24 @@ namespace Company.EplanProjectConverter.Core
                     {
                         var item = Encode(row, legacyText);
                         foreach (var link in item.DescendantsAndSelf().Attributes("R9"))
-                        {
-                            if (!written.Add(link.Value)) continue;
-                            NativeRecord block;
-                            if (!blocks.TryGetValue(link.Value, out block))
-                                throw new InvalidDataException("Не найден блок символа " + link.Value);
-                            node.Add(Encode(block, legacyText));
-                        }
+                            AppendBlock(node, link.Value, blocks, written, visiting, legacyText);
                         node.Add(item);
                     }
                     tree.Add(node);
                 }
                 yield return tree;
             }
-            if (written.Count != blocks.Count) throw new InvalidDataException("Остались блоки без символов.");
+            DetachedBlocks = 0;
+            if (written.Count != blocks.Count)
+            {
+                var instances = new HashSet<string>(drawings.SelectMany(g => g).Select(r => r.Kind + "/" + r.Id));
+                foreach (var block in blocks.Where(entry => !written.Contains(entry.Key)))
+                {
+                    if (!HasMissingPlacements(Encode(block.Value, legacyText), instances))
+                        throw new InvalidDataException("Не подтверждены связи блока " + Name + " " + block.Key);
+                    DetachedBlocks++;
+                }
+            }
         }
     }
 }
